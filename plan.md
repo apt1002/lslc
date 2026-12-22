@@ -8,7 +8,7 @@ Repository layout:
 
 ## Heap model
 - [in progress] Finish the local operational definitions and check the invariants in `docs/heap.md`.
-- [open] Resolve the last-share-to-mutates conversion and effective-mode questions in `docs/heap.md`.
+- [open] Settle how local steps determine an effective supporting path's mode and final label; see `docs/heap.md`.
 
 ## Continuation calculus
 - [todo] Define the calculus, its mode checking, and its relationship to the heap model; see `continuations/docs.md`.
