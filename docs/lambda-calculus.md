@@ -6,7 +6,7 @@ This document will define the Lightly-Soiled Lambda Calculus (LSLC), the
 highest level of the project. The overall goals are described in
 [`../README.md`](../README.md), the low-level model is in
 [`heap.md`](heap.md), and the target calculus is described in
-[`../continuations/docs.md`](../continuations/docs.md).
+[`continuations.md`](continuations.md).
 
 ## Role
 

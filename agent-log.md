@@ -5,7 +5,7 @@
 ### Workspace
 
 - `DESIGN.md` was moved to `docs/heap.md`.
-- Added placeholders `continuations/docs.md` and `docs/lambda-calculus.md`.
+- Added placeholders `docs/continuations.md` and `docs/lambda-calculus.md`.
 - Added `plan.md` and this log after the user pointed out `~/AGENTS.md`.
 - Mathematical notation in Markdown uses plain Unicode rather than LaTeX/MathJax
   (for example Eᵤ and u →ₛ v →ₘ w).
@@ -17,6 +17,9 @@
 - Roots of Fᵤ are persistent (`mutates` and `shares`); loans are
   descendants. Leaves are the only pointers that may be used, except when
   discarding a loan.
+- Definition 1 was tightened so edges are source-slot pairs and parent is
+  authoritative; H2 was strengthened so every `mutates` edge uniquely owns its
+  target, including below a `shares` edge.
 - Discarding a non-leaf loan splices its children onto its parent.
 - H2's wording was corrected: a `mutates`-path from a mutator implies no other
   incoming persistent edges and `rc = 1`.

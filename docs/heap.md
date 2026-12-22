@@ -5,7 +5,7 @@ Status: working draft; heap model and invariants under development.
 This document records the mathematical model and invariants of LSLC. It begins
 with the heap graph and its loan invariants. The continuation calculus and
 lambda calculus are documented separately in
-[`../continuations/docs.md`](../continuations/docs.md) and
+[`continuations.md`](continuations.md) and
 [`lambda-calculus.md`](lambda-calculus.md).
 
 ## Motivation for the five modes
@@ -28,20 +28,20 @@ reference count to be incremented and the reference upgraded to a persistent
 - a distinguished set Mutator ⊆ V.
 - for every node u ∈ V, a finite set slots(u). An **edge** is a pair (u, i)
   with i ∈ slots(u). The source src(e) of an edge e = (u, i) is u. Let Eᵤ be
-  the set of edges with source u.
-- for every edge, a target tgt(e) ∈ V, not a Mutator, and a label drawn from
-  {`mutates`, `shares`, `borrows`, `borrows+mutates` and `borrows+shares`}. An
-  edge is called **persistent** iff its label is `mutates` or `shares`,
-  otherwise it is a **loan**.
-- For every node u ∈ V, for every loan e ∈ Eᵤ, an edge parent(e) ∈ Eᵤ. The
-  parent relation is defined to be acyclic; therefore, it organises Eᵤ into a
-  forest Fᵤ, called the **support forest** at u. The roots of Fᵤ are exactly
-  the persistent edges.
+  the set of edges with source u, and let E = ⋃ { Eᵤ | u ∈ V }.
+- every edge e has a target tgt(e) ∈ V, with tgt(e) ∉ Mutator, and a label
+  drawn from {`mutates`, `shares`, `borrows`, `borrows+mutates`,
+  `borrows+shares`}, written label(e). An edge is **persistent** iff its label
+  is `mutates` or `shares`; otherwise it is a **loan**.
+- for every node u ∈ V and every loan e ∈ Eᵤ, there is a parent edge
+  parent(e) ∈ Eᵤ; persistent edges have no parent. The parent relation is
+  acyclic; therefore it organises Eᵤ into a forest Fᵤ, called the **support
+  forest** at u. The roots of Fᵤ are exactly the persistent edges.
 
 Note that the edges are not merely a subset of V × V; distinct edges may
 have the same source and target, and can have different labels and parents.
 
-Let **ancestor** be the transitive closure of parent, and let **decendant** be
+Let **ancestor** be the transitive closure of parent, and let **descendant** be
 the reverse of ancestor. We write **ancestor-or-self** when equality is
 permitted. An edge is a **leaf** of Fᵤ if it is not the parent of another edge.
 
@@ -118,16 +118,15 @@ rc(v) = 0 ⇔ v ∈ Mutator.
 
 ### H2: Unique mutation ownership
 
-If there is a non-empty `mutates`-path from a mutator to a node v, then
-v has no incoming persistent edges other than the final edge of that path,
-and rc(v) = 1.
+Every `mutates` edge is the unique incoming persistent edge of its target.
+Thus the target of a `mutates` edge has no incoming `shares` edge or other
+incoming `mutates` edge, and has reference count 1.
 
-Thus such a node has neither an incoming `shares` edge nor any other incoming
-`mutates` edge. A `mutates` edge whose source is reached only through a shared
-ancestor does not by itself trigger H2; for example, the target of a `mutates`
-edge below a shared node may have a larger reference count. Nevertheless, that
-target is not separately shareable through the `mutates` edge: by H3 below, a
-`borrows+shares` loan must be supported by a `shares`-ended path.
+This holds even when the source of the `mutates` edge is reached only through
+a shared ancestor. Such an edge confers no mutation permission, but its target
+is still uniquely owned. In particular, no `borrows+shares` loan can be made to
+that target: by H3 below its supporting path would be `shares`-ended, requiring
+an incoming `shares` edge.
 
 ### H3: Support forest and local loan support
 
@@ -247,9 +246,8 @@ every forest operation below modifies exactly one Fᵤ at a time.
 
 ## Support forests and forest operations
 
-For an edge e ∈ Eᵤ, write parentᵤ(e) for its parent in Fᵤ (undefined
-when e is a root), and childrenᵤ(e) for its children in Fᵤ. A pointer is
-a **leaf** if it has no children in its forest. All roots of Fᵤ are
+For an edge e, write children(e) for the edges f with parent(f) = e. A
+pointer is a **leaf** if it has no children in its forest. All roots of Fᵤ are
 persistent, so every loan is a descendant of a persistent root and has a
 parent.
 
@@ -261,7 +259,7 @@ exception is discarding a loan, which may be applied to a non-leaf edge.
 **Splicing a loan.** To discard a loan e ∈ Eᵤ:
 
 - if e is a leaf, remove it from Fᵤ;
-- if e is not a leaf, let p = parentᵤ(e) and replace
+- if e is not a leaf, let p = parent(e) and replace
   every child c of e in Fᵤ by a child of p. Then remove e.
 
 The parent p is defined because e is a loan. This splices the children
@@ -396,7 +394,7 @@ as `borrows` or `borrows+mutates`; and a `borrows+shares` may be reborrowed as
 `borrows` or `borrows+shares`. Apply the conflict check to the reborrow.
 
 **Copying a loan.** Let p be a leaf loan of mode `borrows` or
-`borrows+shares`, and let q = parentᵤ(p). Add a fresh leaf
+`borrows+shares`, and let q = parent(p). Add a fresh leaf
 e as another child of q with the same target and mode as p. The
 source p remains a leaf, and both copies remain leaves. This operation is
 available only for the two modes that are not affine.
@@ -533,17 +531,14 @@ operation at a time. The current status is:
   loan case still needs the argument that the destination node cannot be an
   ancestor of the pointer's target; this should follow from the leaf rule and
   H2, but it has not been written out.
-- **H2:** preserved by allocation, borrowing, dereference, copy, demotion,
-  `fix`, `share`, discarding a loan, taking, giving, and freeing. In
-  particular, converting the last `shares` pointer whose target is v back
-  to `mutates` preserves H2. While v was shared, a node w reached
-  from v by a `mutates`-path could not acquire another incoming `shares`
-  edge. Within a shared subtree no further `mutates` pointers can be
-  rewritten, so an extra owner could only come from `share`, which requires a
-  `borrows+shares` loan with `shares`-ended support. A path entering through
-  v's outgoing `mutates` edge ends in `mutates`, so it cannot provide that
-  support. Thus the new `mutates`-path formed by the conversion reaches only
-  nodes with no other incoming persistent edge and reference count one.
+- **H2:** preserved by every operation. Allocation and cloning give a fresh
+  node its sole incoming edge; taking and giving move a persistent edge without
+  changing the number of incoming persistent edges at its target; and `fix`
+  changes a `mutates` edge to `shares`. `share` cannot add a `shares` edge to
+  the target of a `mutates` edge, since H3 requires a `borrows+shares` loan to
+  have `shares`-ended support and hence an existing incoming `shares` edge.
+  Finally, when `rc(v) = 1`, discarding a `shares` edge converts the sole
+  incoming edge of v to `mutates`; this affects no descendant edge.
 - **H3:** the per-node forest part is now a local consequence of the insertion
   and splicing rules: a new loan is attached under an existing ancestor, and
   splicing preserves all ancestor relations among remaining edges. The

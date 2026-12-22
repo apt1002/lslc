@@ -3,7 +3,7 @@
 Repository layout:
 - `README.md` describes the overall goals.
 - `docs/heap.md` contains the heap model, invariants, and operational rules.
-- `continuations/docs.md` is for the continuation calculus.
+- `docs/continuations.md` is for the continuation calculus.
 - `docs/lambda-calculus.md` is for the lambda calculus.
 
 ## Heap model
@@ -11,7 +11,7 @@ Repository layout:
 - [open] Settle how local steps determine an effective supporting path's mode and final label; see `docs/heap.md`.
 
 ## Continuation calculus
-- [todo] Define the calculus, its mode checking, and its relationship to the heap model; see `continuations/docs.md`.
+- [todo] Define the calculus, its mode checking, and its relationship to the heap model; see `docs/continuations.md`.
 
 ## Lambda calculus
 - [todo] Define the language, its mode checking, and compilation; see `docs/lambda-calculus.md`.
