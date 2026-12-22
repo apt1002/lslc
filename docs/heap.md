@@ -24,37 +24,46 @@ reference count to be incremented and the reference upgraded to a persistent
 
 **Definition 1 (Heap graph).** A heap graph H consists of:
 
-- a finite set V of nodes;
-- a distinguished set Mutator ⊆ V;
-- for every node u ∈ V, a finite set Eᵤ of outgoing edges; an edge is
-  identified by its source u and an outgoing slot slot(e), and carries a
-  target tgt(e) ∈ V and a label drawn from the five modes below; and
-- for every node u ∈ V, a forest Fᵤ on Eᵤ, called the **support
-  forest** at u. The vertices of Fᵤ are the edge identities in Eᵤ;
-  each edge has at most one parent in Eᵤ, there are no cycles, and the
-  roots of Fᵤ are exactly the persistent pointers from u.
+- a finite set V of nodes.
+- a distinguished set Mutator ⊆ V.
+- for every node u ∈ V, a finite set slots(u). An **edge** is a pair (u, i)
+  with i ∈ slots(u). The source src(e) of an edge e = (u, i) is u. Let Eᵤ be
+  the set of edges with source u.
+- for every edge, a target tgt(e) ∈ V, not a Mutator, and a label drawn from
+  {`mutates`, `shares`, `borrows`, `borrows+mutates` and `borrows+shares`}. An
+  edge is called **persistent** iff its label is `mutates` or `shares`,
+  otherwise it is a **loan**.
+- For every node u ∈ V, for every loan e ∈ Eᵤ, an edge parent(e) ∈ Eᵤ. The
+  parent relation is defined to be acyclic; therefore, it organises Eᵤ into a
+  forest Fᵤ, called the **support forest** at u. The roots of Fᵤ are exactly
+  the persistent edges.
 
-Distinct edges in Eᵤ may have the same target. Let E = ⋃ { Eᵤ | u ∈ V }.
-For e ∈ Eᵤ, write src(e) = u. The edge identity is its source-slot pair,
-so parallel edges from u to the same target are distinguished and can
-carry different labels and different positions in the forest.
+Note that the edges are not merely a subset of V × V; distinct edges may
+have the same source and target, and can have different labels and parents.
 
-The forest structure is on edge identities. An edge e is a **descendant**
-of f if e ≠ f and repeated parent steps from e reach f; then f is an
-**ancestor** of e. We write **ancestor-or-self** when equality is
-permitted. A pointer is a **leaf** of Fᵤ if it has no descendants in Fᵤ.
-Every root is persistent, so every loan pointer is a descendant of a
-persistent pointer. In particular, a persistent pointer is never a
-descendant of another pointer.
+Let **ancestor** be the transitive closure of parent, and let **decendant** be
+the reverse of ancestor. We write **ancestor-or-self** when equality is
+permitted. An edge is a **leaf** of Fᵤ if it is not the parent of another edge.
 
-Parallel edges from u to the same target are distinct vertices of Fᵤ.
-They may lie in different branches or one may be an ancestor of the other, but
-they are never the same vertex.
+A **path** is a sequence of edges such that the target of each edge is the
+source of the next edge. The heap graph is defined to be acyclic: there is no
+non-empty path from a node to itself.
 
-The heap graph must be acyclic. Mutator nodes have no incoming edges.
+A **persistent path** contains no loan edges. A **`mutates`-path** consists
+entirely of `mutates` edges. A **`shares`-path** is any other persistent path;
+i.e. one that contains at least one `shares` edge. A **`shares`-ended path** is
+a persistent path whose final edge is `shares`.
 
-An edge u → v represents a pointer stored in u and referring to v.
-The label belongs to the pointer, not to the target node.
+The support forests induce a lexicographic relation on paths from the same
+source node to the same target. Compare two distinct paths from a node u to
+the same target at the first edge where they differ; if one of those edges is a
+descendant of the other, the path through the descendant edge is the
+**descendant** of the other path, and otherwise the paths are incomparable.
+
+### Intuition
+
+An edge u → v represents a pointer stored in u and referring to v. The label
+belongs to the pointer, not to the target node.
 
 | Label | Notation | Persistent? | Meaning |
 |---|---:|---:|---|
@@ -64,31 +73,21 @@ The label belongs to the pointer, not to the target node.
 | `borrows+mutates` | &* | no | Temporary exclusive access used to mutate a value. It must eventually be repaid according to the loan's protocol. |
 | `borrows+shares` | &$ | no | Temporary access sufficient to increment the reference count and obtain a persistent `shares` pointer. |
 
-Call `mutates` and `shares` edges **persistent**, and call the other three
-labels **loans**. A **persistent path** contains no loan edges. An
-**`mutates`-path** consists entirely of `mutates` edges. A **`shares`-path**
-is a persistent path containing at least one `shares` edge. A **`shares`-ended
-path** is a persistent path whose final edge is `shares`.
-
-The support forests induce a lexicographic relation on paths from the same
-source node to the same target. Compare two distinct paths from a node u to
-the same target at the first edge where they differ; if one of those edges is a
-descendant of the other, the path through the descendant edge is the
-**descendant** of the other path, and otherwise the paths are incomparable.
-
 Access permission depends on the whole path, not just the final edge. In
 particular, in a path u →ₛ v →ₘ w, the second pointer behaves like a `shares`
 pointer for read-only access when the value is reached from u: it conveys
 no mutation permission. It remains a `mutates` edge in the graph, while the
-whole path is a `shares`-path because it contains a `shares` edge. This is the
-lazy interpretation of `fix`; the heap graph does not need to be rewritten
-recursively when a node becomes shared. Such a path is not `shares`-ended,
-however, so it does not confer the authority to create a persistent `shares`
-pointer at its target.
+whole path is a `shares`-path because it contains a `shares` edge.
 
-For now, edges refer to whole nodes. Mutable slices may later require pointers
-to ranges or places within a node; the invariants should be written so that
-this refinement can be made without changing their meaning.
+This is the lazy interpretation of the `fix` operation (described below) which
+turns a `mutates` pointer into a `shares` pointer. The heap graph does not need
+to be rewritten recursively when a node becomes shared; just the first label
+is enough. However, the path u →ₛ v →ₘ w is not `shares`-ended, so it does not
+confer the authority to create a persistent `shares` pointer to w.
+
+For now, pointers point to whole nodes. Mutable slices may later require
+pointers to ranges or places within a node; the invariants should be written so
+that this refinement can be made without changing their meaning.
 
 ## Reference counts
 
@@ -133,14 +132,14 @@ target is not separately shareable through the `mutates` edge: by H3 below, a
 ### H3: Support forest and local loan support
 
 For every node u and every pair of pointers e, f ∈ Eᵤ with f an
-ancestor of e in Fᵤ, there is a persistent path from tgt(f) to tgt(e).
+ancestor of e, there is a persistent path from tgt(f) to tgt(e).
 This is the strong support condition supplied by the forest.
 
 In addition, for every loan edge e from a node u to a node v, let r be
 the root of the tree of Fᵤ containing e. Then r is a persistent pointer,
 and there is a supporting persistent path from u to v that starts with r
 and continues with a persistent path from tgt(r) to v. The mode of this
-path is determined by the label of e:
+path constrains the label of e:
 
 - if e is `borrows`, the supporting path is any persistent path;
 - if e is `borrows+mutates`, the supporting path is a `mutates`-path; and
@@ -171,8 +170,8 @@ the original path is a descendant of the supporting path.
 ### Node classes
 
 A node is **mutable** if it is a mutator or is reachable from a mutator by a
-non-empty `mutates`-path. A node is **shared** if it is reachable from a mutator
-by a `shares`-path.
+non-empty `mutates`-path. A node is **shared** if it is reachable from a
+mutator by a `shares`-path.
 
 **Lemma 1 (partition).** Every node is either mutable or shared, and no node is
 both.
