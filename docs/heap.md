@@ -206,9 +206,20 @@ facts narrow the cases that H5 needs to consider, but do not replace it.
 
 ### H5: Overlapping loans and mutable access
 
-Two pointers overlap when their target places overlap. Initially the target is
-a whole node; the definition will later be refined to cover ranges and places
-inside nodes, such as slices.
+Two pointers overlap when there is a (possibly empty) `mutates`-path from the
+target of one to the target of the other, in either direction. A `shares` edge
+marks the boundary of mutable ownership: mutating its source cannot mutate its
+target through that edge. In particular, pointers to the same node overlap,
+and so do pointers whose targets are connected by mutable ownership. The
+definition will later be refined to cover ranges and places inside nodes, such
+as slices.
+
+A shared descendant is not part of the source's mutable ownership: mutating the
+source can change its `shares` edge, but cannot mutate the shared target. If a
+loan into that shared subtree is obtained by dereferencing a mutable loan, the
+support forest already places the new loan below it, so the leaf rule suspends
+the mutable loan while the descendant loan exists. An independently supported
+loan to the shared target does not conflict with mutating the source.
 
 For any two loan pointers that overlap and are held from the same mutator:
 
@@ -308,12 +319,12 @@ on a mutable path, and `borrows+shares` only when the supporting path is
 
 ## Overlap and conflict check
 
-Two loans overlap when their target places overlap. For the whole-node model,
-two loans overlap when their targets are equal. The relation will be refined
-for slices and ranges.
+By H5, two loans overlap when there is a (possibly empty) `mutates`-path from
+the target of one to the target of the other, in either direction. The relation
+will be refined for slices and ranges.
 
 Before inserting a loan e with target v into Fᵤ, the following
-local check must hold against every existing loan q in Fᵤ whose target
+check must hold against every existing loan q in Fᵤ whose target
 overlaps v:
 
 - If e is `borrows+mutates`, no such q may be `borrows` or
@@ -328,8 +339,10 @@ overlaps v:
 All other pairs are compatible: in particular, two read-only loans may overlap,
 and a new read-only loan may be nested inside an existing mutable loan. When
 the new loan is attached to a parent p, the check "q is an ancestor of
-e" means q = p or q is an ancestor of p. This is an inspection of
-the local forest, not a search of the heap graph.
+e" means q = p or q is an ancestor of p. This is an inspection of the local
+forest once an overlapping q has been identified. Identifying all overlapping
+loans is a mode-checking precondition supplied to the step, rather than a
+heap-graph search performed by the mutator.
 
 If a mutable loan is created as a child of a read-only leaf, the mode check
 rejects it. If a mutable loan is created as a child of a mutable leaf, the
@@ -550,7 +563,9 @@ operation at a time. The current status is:
 - **H5:** the conflict check enforces the ordering relation for every insertion,
   and splicing preserves the ancestor relation among remaining edges. The
   no-bypass property follows from the leaf rule together with the prohibition
-  on creating a mutable loan while an overlapping read loan exists.
+  on creating a mutable loan while an overlapping read loan exists. Overlap is
+  mutable-ownership reachability between targets, so the required check against
+  every overlapping loan is part of the mode-checking precondition.
 - **No garbage:** every operation preserves the reference-count condition, so
   there is no separate garbage-collection step.
 
@@ -579,10 +594,8 @@ modes still needs an operational notion of the effective path.
   principle point back into the node's descendant subtree. The leaf rule and
   unique ownership should prevent this for mutable pointers, but the general
   shared case needs a proof or an explicit local acyclicity condition.
-- The exact overlap relation for nested nodes and for array slices must be
-  defined. In particular, whether a loan to a parent node conflicts with a loan
-  to one of its descendants, and how disjoint slices remain incomparable so
-  that they can be mutated concurrently.
-- Array slices will require an account of *places* or ranges inside a node,
-  including what it means to repay a mutable slice at the same address and with
-  the same length.
+- Array slices will require a place-level refinement of overlap to ranges
+  inside a node. Disjoint slices of the same node must remain incomparable so
+  that they can be mutated concurrently, while partially overlapping slices
+  must overlap. The model must also define what it means to repay a mutable
+  slice at the same address and with the same length.

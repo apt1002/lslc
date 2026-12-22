@@ -47,5 +47,8 @@
   still to be written.
 - Acyclicity of `give` in the general shared case needs a proof or a local
   condition.
-- Overlap is currently whole-node equality; slices and ranges still need a
-  place model.
+- Overlap is defined by mutable-ownership reachability: two pointers overlap
+  when there is a possibly empty `mutates`-path from either target to the
+  other. Arbitrary graph reachability is too strong, because a `shares` edge
+  does not give mutation authority over its target. Slices and ranges still
+  need a place-level refinement.
