@@ -206,13 +206,19 @@ facts narrow the cases that H5 needs to consider, but do not replace it.
 
 ### H5: Overlapping loans and mutable access
 
-Two pointers overlap when there is a (possibly empty) `mutates`-path from the
-target of one to the target of the other, in either direction. A `shares` edge
-marks the boundary of mutable ownership: mutating its source cannot mutate its
-target through that edge. In particular, pointers to the same node overlap,
-and so do pointers whose targets are connected by mutable ownership. The
-definition will later be refined to cover ranges and places inside nodes, such
-as slices.
+- Every ancestor of a `borrows+mutates` pointer is labelled `borrows+mutates` or `mutates`.
+
+- If `u` has a `mutates` or `borrows+mutates` pointer to `v`, and `u` has a `borrows` or `borrows+mutates` pointer to `w`, and if there is a mutates-path from `v` to `w`, then `v` must be an ancestor of `w`.
+
+Consequently, two overlapping `borrows+mutates` pointers cannot both be leaves,
+and a `borrows+mutates` pointer cannot be a leaf while an overlapping
+read-only loan is present: the mutable pointer has that loan as a descendant,
+so it is not a leaf.
+
+An overlapping read-only loan is a descendant of the mutable loan, while two
+overlapping mutable loans are merely required to be comparable, with the inner
+loan the descendant. Requiring each of two mutable loans to be an ancestor of
+the other would be contradictory.
 
 A shared descendant is not part of the source's mutable ownership: mutating the
 source can change its `shares` edge, but cannot mutate the shared target. If a
@@ -220,24 +226,6 @@ loan into that shared subtree is obtained by dereferencing a mutable loan, the
 support forest already places the new loan below it, so the leaf rule suspends
 the mutable loan while the descendant loan exists. An independently supported
 loan to the shared target does not conflict with mutating the source.
-
-For any two loan pointers that overlap and are held from the same mutator:
-
-- if one is `borrows+mutates` and the other is `borrows` or `borrows+shares`,
-  the read-only/shared loan must be a descendant of the mutable loan; and
-- if both are `borrows+mutates`, they must be comparable in the support
-  forest. One is then a descendant of the other, and the nested loan is the
-  descendant of the mutable loan from which it was obtained.
-
-Consequently, two overlapping `borrows+mutates` pointers cannot both be leaves,
-and a `borrows+mutates` pointer cannot be a leaf while an overlapping
-read-only or shared loan is present: the mutable pointer has that loan as a
-descendant, so it is not a leaf.
-
-Thus an overlapping read-only or shared loan is a descendant of the mutable
-loan, while two overlapping mutable loans are merely required to be comparable,
-with the inner loan the descendant. Requiring each of two mutable loans to be
-an ancestor of the other would be contradictory.
 
 ## Mutator model
 
