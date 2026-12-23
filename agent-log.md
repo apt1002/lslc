@@ -52,3 +52,7 @@
   other. Arbitrary graph reachability is too strong, because a `shares` edge
   does not give mutation authority over its target. Slices and ranges still
   need a place-level refinement.
+- H5 was simplified to ancestor-label monotonicity for `borrows+mutates`
+  pointers, plus comparability of overlapping pointers labelled from
+  {`mutates`, `borrows`, `borrows+mutates`}. Pairs of two `borrows` pointers
+  are exempt because copying deliberately creates sibling read loans.

@@ -206,16 +206,25 @@ facts narrow the cases that H5 needs to consider, but do not replace it.
 
 ### H5: Overlapping loans and mutable access
 
-- Every ancestor of a `borrows+mutates` pointer is labelled `borrows+mutates` or `mutates`.
+Two pointers overlap when there is a (possibly empty) `mutates`-path from the
+target of one to the target of the other, in either direction. The definition
+will later be refined to cover ranges and places inside nodes, such as slices.
 
-- If `u` has a `mutates` or `borrows+mutates` pointer to `v`, and `u` has a `borrows` or `borrows+mutates` pointer to `w`, and if there is a mutates-path from `v` to `w`, then `v` must be an ancestor of `w`.
+H5 consists of two conditions:
+
+- Every ancestor of a `borrows+mutates` pointer is labelled `borrows+mutates`
+  or `mutates`.
+- For any two distinct pointers e, f ∈ Eᵤ with labels in {`mutates`,
+  `borrows`, `borrows+mutates`}, if at least one of them is `mutates` or
+  `borrows+mutates`, and if their targets overlap, then one is an ancestor of
+  the other in Fᵤ.
 
 Consequently, two overlapping `borrows+mutates` pointers cannot both be leaves,
 and a `borrows+mutates` pointer cannot be a leaf while an overlapping
-read-only loan is present: the mutable pointer has that loan as a descendant,
+`borrows` loan is present: the mutable pointer has that loan as a descendant,
 so it is not a leaf.
 
-An overlapping read-only loan is a descendant of the mutable loan, while two
+An overlapping `borrows` loan is a descendant of the mutable loan, while two
 overlapping mutable loans are merely required to be comparable, with the inner
 loan the descendant. Requiring each of two mutable loans to be an ancestor of
 the other would be contradictory.
