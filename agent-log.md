@@ -69,3 +69,37 @@
   mutable-reachability path an existing overlapping loan is forced to be an
   ancestor of the leaf parent. `give` still needs a separate argument because
   it inserts into another node's forest and can move a subtree.
+
+## 2026-12-24
+
+### Whole-tree moves and removal of explicit checks
+
+- Replaced single-edge `take` and `give` with whole-tree moves. The
+  authorising pointer p must be a leaf `borrows+mutates` loan; the moved unit
+  is an entire tree consisting of a persistent root and all of its descendants.
+- `give` moves a whole tree from Fₘ to Fᵤ, with p ∉ S to prevent a cycle.
+  `take` moves a whole tree from Fᵤ to Fₘ; the corresponding exclusion is
+  automatic because p ∈ Eₘ and S ⊆ Eᵤ.
+- Persistent pointers can again be moved, as whole trees: the persistent root
+  changes source while its target, label, reference count, and descendants
+  are preserved.
+- Removed the separate "Mode checks" and "Overlap and conflict check"
+  sections and the conflict-check preconditions from the operations. The
+  proof status now records why each operation preserves H3 and H5 without
+  them: ordinary insertions attach a fresh leaf below a leaf parent, while
+  whole-tree moves preserve internal ancestry and H2/H3/the mutable/shared
+  partition exclude forbidden cross-forest overlaps.
+- Acyclicity of whole-tree `give` is proved from p ∉ S: any moved target
+  reaching u would force p into S or contradict the mutable/shared partition.
+  Acyclicity of `take` follows because moved edges acquire source m and no
+  edge targets a mutator.
+- H3 mode support is now established directly by induction from the operation
+  rules, so the local effective-mode precondition is no longer needed. A leaf
+  `borrows+mutates` loan in Fₘ necessarily has a `mutates` root and is an
+  effective mutable loan.
+- Confirmed that converting the sole incoming `shares` root p to `mutates`
+  preserves H3: a `borrows+shares` loan from the same mutator supported by p
+  would have to be a descendant of p, contradicting p being a leaf; another
+  mutator has no supporting path to p's source. For p in Fᵤ with u ≠ m,
+  deriving such a loan through p makes the mutator's leaf pointer to u
+  non-leaf, so u is no longer mutably accessible while the loan exists.

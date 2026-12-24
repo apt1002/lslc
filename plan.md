@@ -7,9 +7,8 @@ Repository layout:
 - `docs/lambda-calculus.md` is for the lambda calculus.
 
 ## Heap model
-- [in progress] Finish the local operational definitions and check the invariants in `docs/heap.md`.
-- [open] Settle how local steps determine an effective supporting path's mode and final label; see `docs/heap.md`.
-- [open] Classify which conflict checks can be discharged from modes and invariants; see `docs/heap.md`.
+- [in progress] Finish the operational definitions and formal proofs for the heap invariants in `docs/heap.md`.
+- [open] Refine overlap and ownership to ranges or places inside nodes for array slices; see `docs/heap.md`.
 
 ## Continuation calculus
 - [todo] Define the calculus, its mode checking, and its relationship to the heap model; see `docs/continuations.md`.
