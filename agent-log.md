@@ -305,15 +305,16 @@
   are mutably clear and the read-only dereferences used by clone cannot fail.
   Added a precondition-safety argument and required the Clone Correspondence
   Lemma to preserve K on copied nodes.
-- Added optional `[cloneable]` promises to shape slots. A slot is promised
-  when marked or when its mode is `shares` or `borrows+shares`; a shape is
-  cloneable when it has no `borrows+mutates` slot and every `mutates` slot is
-  promised. Binding flags are checker annotations, not source syntax.
+- Added optional `[cloneable]` flags to shape slots. A slot is a cloneable
+  slot when marked or when its mode is `shares` or `borrows+shares`; a shape
+  is cloneable when it has no `borrows+mutates` slot and every `mutates` slot
+  is a cloneable slot. Binding flags are checker annotations, not source
+  syntax.
 - Established three continuation-level invariants: shared nodes are K (I1),
-  promised-slot targets are K (I2), and flagged bindings target K (I3).
+  cloneable-slot targets are K (I2), and flagged bindings target K (I3).
   Proved a propagation lemma that K extends along persistent paths and hence
   to the targets of all slots of a cloneable node.
-- Extended the syntax-directed loan checker: construction verifies promised
+- Extended the syntax-directed loan checker: construction verifies cloneable
   slot flags and flags a cloneable shape; dereference propagates a source
   flag or recognises a `borrows+shares` result; `fix` now requires a flagged
   `mutates` root so sharing cannot create a non-cloneable shared value;
@@ -342,3 +343,5 @@
   loan edges exist transiently and only one leaf loan persists at a command
   boundary. This gives O(1) live pointer space and removes the need for a
   saved parent stack, unlike a pure functional update.
+- Renamed the flagged-slot terminology to **cloneable slots**. Other slots
+  may also be cloneable at run time without being flagged as such.

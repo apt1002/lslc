@@ -100,12 +100,13 @@ root exactly when its mode is `mutates` or `shares`; every loan slot has an
 explicit parent.
 
 An optional `[cloneable]` marker follows a slot's mode and parent clause. A
-slot is **promised cloneable** when it has this marker or its mode is
-`shares` or `borrows+shares`; targets of those two modes are shared, so the
-marker is unnecessary for them. A promised slot promises that its target
-node is cloneable, where cloneability is defined with the dynamic heap below.
-A symbol τ has a **cloneable shape** when it has no `borrows+mutates` slot
-and every `mutates` slot is promised cloneable.
+slot is a **cloneable slot** when it has this marker or its mode is `shares`
+or `borrows+shares`; targets of those two modes are shared, so the marker is
+unnecessary for them. A cloneable slot guarantees that its target node is
+cloneable, where cloneability is defined with the dynamic heap below. Other
+slots may also be cloneable at run time; they are not flagged as such. A
+symbol τ has a **cloneable shape** when it has no `borrows+mutates` slot and
+every `mutates` slot is a cloneable slot.
 
 The parent of a slot must be an earlier slot in the declaration's listed
 order. Persistent slots have no parent; every loan slot must name an earlier
@@ -271,8 +272,8 @@ boundaries:
 
 1. **(I1) Shared values are cloneable.** Every shared node (reachable from a
    mutator by a persistent path containing a `shares` edge) satisfies K.
-2. **(I2) Promised slots keep their promise.** For every stored node v of a
-   symbol τ, the target of each promised slot of τ satisfies K.
+2. **(I2) Cloneable slots target cloneable nodes.** For every stored node v
+   of a symbol τ, the target of each cloneable slot of τ satisfies K.
 3. **(I3) Flagged bindings are sound.** Every binding in Δ flagged cloneable
    targets a node satisfying K.
 
@@ -289,7 +290,7 @@ atomic with respect to other mutators.
   give the selected source trees into its slot forest, and discard the access
   loan. Remove the consumed source bindings from Δ and add the fresh `mutates`
   binding, flagged exactly when the constructed symbol has a cloneable shape.
-  The checker first verifies that every promised slot receives a flagged
+  The checker first verifies that every cloneable slot receives a flagged
   source binding.
 - **Heap primitive operations.** Execute the corresponding operation in
   `heap.md`, updating Δ according to its source and result modes. Source-side
@@ -370,7 +371,7 @@ For every program accepted by the loan checker:
 
 The checker is conservative and need not accept every safe program. It does
 not inspect payload types; its static summary of a symbol is its slot shape
-together with the cloneability promises on those slots.
+together with the cloneability flags on those slots.
 
 ### Static judgement
 
@@ -383,7 +384,7 @@ binding forest Δ. A program is well-moded when every case is checked under
 the disjoint union of its closure shape and message shape: for each slot s of
 the closure symbol, `self.s` has the declared mode and parent, and similarly
 `arg.s` for each slot of the message symbol. In this initial context a slot
-binding is flagged when the slot is promised cloneable or its declared parent
+binding is flagged when the slot is a cloneable slot or its declared parent
 slot's binding is flagged; parents precede children in declaration order, so
 the rule is well founded. Flags are checker annotations and are not written
 in commands. A binding y is a root, leaf, or mutably clear in Δ by the
@@ -396,7 +397,7 @@ The judgement is syntax-directed. Its rules are:
 - **Construction.** The slot assignments map every slot of τ to a distinct
   binding, with matching modes and parent links. The selected bindings are
   closed under descendants in Δ, so they form whole trees; persistent slots
-  name roots of Δ. Every promised slot of τ must receive a flagged binding.
+  name roots of Δ. Every cloneable slot of τ must receive a flagged binding.
   The rule removes the selected bindings and adds a fresh `x : mutates` root,
   flagged exactly when τ has a cloneable shape.
 - **Root loan.** `let x = borrow L of y` requires y to be a leaf persistent
@@ -494,7 +495,7 @@ persistent path. Nodes reached through a `shares` edge were already shared;
 nodes reached from v by a `mutates`-path lie in R(v) and satisfy K by K(v)
 and the definition of R. Thus I1 is preserved.
 
-**Invariant I2.** Construction requires a flagged binding for every promised
+**Invariant I2.** Construction requires a flagged binding for every cloneable
 slot, so I3 gives K for the target of each such slot in the new node. The
 clone correspondence preserves the payload, slot structure, and K on every
 copied node; any slot target left uncopied is already covered by I2 before
@@ -507,22 +508,22 @@ node. Hence I2 holds at the next command boundary.
 demote preserve the target, so a flagged source gives a flagged result. For
 `deref y at s as L`, if flag(y) holds then the propagation lemma gives K for
 the target of slot s; if L is `borrows+shares`, H3 says that target is
-shared, so I1 gives K. Construction checks every promised slot, and its new
+shared, so I1 gives K. Construction checks every cloneable slot, and its new
 `mutates` root is flagged only for a cloneable shape: there is no
-`borrows+mutates` slot and every `mutates` slot is promised and hence targets
-a cloneable node, so the new root satisfies K. `clone` requires a flagged
-source, so K(v) holds; item 5 of the Clone Correspondence Lemma gives K for
-the fresh copy. `fix` keeps its required flag, `share` has an already flagged
-`borrows+shares` source, and the rc = 1 outcome of discarding a `shares` root
-keeps the flag on the resulting `mutates` root. A jump consumes only
-`mutates` roots and introduces no cloneability assertion of its own. New
+`borrows+mutates` slot and every `mutates` slot is a cloneable slot and hence
+targets a cloneable node, so the new root satisfies K. `clone` requires a
+flagged source, so K(v) holds; item 5 of the Clone Correspondence Lemma gives
+K for the fresh copy. `fix` keeps its required flag, `share` has an already
+flagged `borrows+shares` source, and the rc = 1 outcome of discarding a
+`shares` root keeps the flag on the resulting `mutates` root. A jump consumes
+only `mutates` roots and introduces no cloneability assertion of its own. New
 bindings from the consumed closure or message shape are flagged by induction
-over slot declaration order when a promised slot or an already flagged parent
-slot supplies K; the promised case uses I2 and the parent case uses the
-propagation lemma on the H3 support path to the slot target. Discarding a
-loan preserves its children's targets and flags, and `drop` removes a leaf
-root. Thus every flagged binding at the next boundary targets a cloneable
-node.
+over slot declaration order when a cloneable slot or an already flagged
+parent slot supplies K; the cloneable-slot case uses I2 and the parent case
+uses the propagation lemma on the H3 support path to the slot target.
+Discarding a loan preserves its children's targets and flags, and `drop`
+removes a leaf root. Thus every flagged binding at the next boundary targets
+a cloneable node.
 
 For an atomic statement, the static rule checks exactly the source-side
 preconditions in the mutator's forest Fₘ. Mode, parent, leaf, and
@@ -566,7 +567,7 @@ independent. Direct consumption preserves H1–H5 by the heap proofs; no
 cloning occurs in the jump itself. Consuming a node moves its complete slot
 trees into Fₘ with their labels, parents, and logical slot names intact, so
 the shape invariant gives the capture and message shapes and the
-promised-slot cloneability needed for the new context's flags.
+cloneable-slot guarantees needed for the new context's flags.
 Cleanup then disposes every binding from the pre-jump context using valid
 leaf-first discard and drop sequences; the new slot trees are fresh edges and
 are not part of that old set. Disposing a sole final `shares` root drops the
