@@ -254,3 +254,33 @@
   the example `v →ₘ a →ₘ b →ₛ c →ₘ d`: copying follows `mutates` edges until
   the first `shares` edge, duplicates that share, and leaves later targets
   uncopied. Replaced “crosses a `shares` edge” with “contains a `shares` edge”.
+
+### Continuation calculus: ontology, machine, checker, and mutation witness
+
+- Replaced the informal continuation draft with a concrete two-world
+  ontology. Static symbols, shapes, cases, commands, and binding contexts are
+  separated from dynamic heap nodes, edges, bindings, closures, messages, and
+  the active mutator.
+- Added concrete syntax for shape declarations, case declarations, commands,
+  pointer-producing operations, and in-place operations. Modes and parent
+  links are always explicit.
+- Clarified whole-tree node construction: selected bindings must be closed
+  under descendants and match the complete declared shape, so construction
+  moves whole support trees rather than independently copying slots.
+- Defined the dynamic machine with one active execution-root mutator, atomic
+  composite instructions, and explicit stuck states. At a jump, dispatch
+  happens before heap mutation; operands must be distinct leaves; each operand
+  is consumed directly when it is a leaf `mutates` root or is cloned and the
+  clone consumed; cleanup disposes of all old bindings.
+- Specified loan-checker goals and syntax-directed rules for every command
+  form. Made the runtime-dependent `discard` outcome on a leaf `shares` root
+  explicit: the continuation must check under both removal and relabelling to
+  `mutates`.
+- Stated and proved loan-checker soundness with a shape-correspondence
+  invariant. The proof is currently conditional on the clone correspondence
+  lemma in `docs/clone-drop.md`.
+- Added an in-place mutation witness on a binary tree using an illustrative
+  ground-integer payload extension. A path of mutable loans updates a leaf in
+  O(k) pointer operations without cloning or traversing untouched subtrees.
+- Fixed terminology (`loan` rather than noun `borrow`, `leaf`/`ancestor`) and
+  wrapped the new prose to 80 columns.
