@@ -173,11 +173,10 @@ remain mutably clear as they accumulate children.
 
 Consequently a tree whose persistent root has a plain `borrows` child can be
 cloned even though the root is no longer a leaf. A tree with an outstanding
-`borrows+mutates` loan under a visited pointer is not cloneable: that loan may
-mutate an overlapping place, so creating a read pointer would be unsafe. Such
-a node can still be built and consumed as a whole tree when it is uniquely
-owned. Making it cloneable, if ever wanted, would require a different heap
-operation.
+`borrows+mutates` loan under a visited pointer cannot be cloned: that loan may
+mutate an overlapping place, so cloning is forbidden while the tree is being
+mutated. Such a node can still be built and consumed as a whole tree when it
+is uniquely owned.
 
 The exact correspondence between original and cloned targets is part of the
 definition of clone and is the main technical item still to be formalised.
@@ -216,6 +215,14 @@ of the node while the loan is repaid.
 A jump supplies two nodes: a continuation c and a tagged message a. The
 target node c supplies the capture slots. The message symbol supplies the
 case tag, and the message slots supply the arguments.
+
+The active mutator m is a third node, distinct from both c and a. It is the
+execution root: a jump changes its control state and replaces its local
+pointer forest, but m retains its identity and is never consumed. The
+continuation and message nodes are values held in Fₘ; they are consumed or
+cloned and their trees are transplanted into Fₘ. A pivot-based model in which
+the continuation itself becomes the active node is a different control
+mechanism and is deferred with the other `pivot` features.
 
 For each of c and a, determine whether the active mutator has unique mutable
 ownership through a leaf `mutates` root. If so, obtain the node's trees by
@@ -309,9 +316,6 @@ frame-cleaning discipline for jumps remain to be written in full.
 
 - Formalise the target correspondence used by clone, including the case where
   a supporting persistent path crosses a `shares` edge.
-- Decide whether trees containing supported `borrows+mutates` loans should
-  remain uncloneable or whether the heap model needs an additional cloning
-  primitive.
 - Decide whether the disjoint-operand restriction on jumps should remain in
   the first version or be replaced by an explicit ancestry condition.
 - Determine which target-node leaf conditions the mode checker can establish
@@ -327,12 +331,13 @@ The following are deliberately outside the first version:
 - invoking a shared continuation without cloning it;
 - overlapping or nested continuation and message operands;
 - `pivot`, coroutines, generators, and multiple mutators;
-- ordinary function syntax, returns, and tail calls as derived forms;
 - payload types and the distinction between code symbols and constructors;
 - exceptions, ground values, and higher-level data types.
 
-Ordinary functions will later be encoded with explicit return continuations,
-as in the archived continuation calculus. Control-flow features that cannot
-be expressed with jumps alone will be exposed as built-in primitives whose
-implementations use heap operations such as `pivot`.
+Ordinary functions are not forms of the continuation calculus. The lambda
+calculus will compile functions, returns, and tail calls using explicit return
+continuations and generated message symbols, as explored in the archive.
+Control-flow features that cannot be expressed with jumps alone will be
+exposed as built-in primitives whose implementations use heap operations such
+as `pivot`.
 

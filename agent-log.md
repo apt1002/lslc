@@ -220,3 +220,15 @@
 - Repeated read-only dereference adds only read loans, so clone's working
   pointers remain mutably clear. Rebuilding the clone forest can still use the
   ordinary leaf-constrained construction operations in a fresh tree.
+- Confirmed that a tree with an outstanding `borrows+mutates` loan under a
+  visited pointer is deliberately not cloneable. Cloning a place while it is
+  being mutated is forbidden; this is a settled restriction, not an open
+  design issue or a reason to add a cloning primitive.
+- Clarified the abstraction boundary: the continuation calculus has closures
+  and jumps, not ordinary function syntax. Functions, returns, and tail calls
+  belong to the lambda calculus and will be compiled into explicit return
+  continuations and generated message symbols.
+- Clarified that in the basic jump model the active mutator m is a third
+  node, distinct from the continuation and message nodes. A jump replaces its
+  control state and local forest while retaining m's identity; it does not
+  pivot into the continuation node.
