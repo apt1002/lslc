@@ -110,14 +110,8 @@ reachable from v by zero or more persistent edges contains no
 and every persistent edge in Fᵥ targets a cloneable node. This recursion is
 well founded because H1 makes the persistent graph finite and acyclic.
 
-The earlier formulation using only nodes in R(v) is insufficient. A
-duplicated loan in Fᵥ can be supported by a persistent path that crosses a
-`shares` edge, and reconstructing that path by read-only dereference requires
-its slot pointers to be mutably clear as well. K(v) therefore includes shared
-descendants reached through persistent edges, not just the mutable region
-R(v) that is actually copied. This is a structural condition, separate from
-whether a payload type supports cloning; in this model every payload type
-does.
+This is a structural condition, separate from whether a payload type supports
+cloning; in this model every payload type does.
 
 ### Clone precondition
 

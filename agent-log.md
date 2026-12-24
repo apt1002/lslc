@@ -348,10 +348,12 @@
 
 ### Clone correspondence proof and initial lambda calculus
 
-- Strengthened structural cloneability K to cover every support forest
+- Corrected the initial structural cloneability definition K, which considered
+  only the `mutates`-reachable region R(v). That formulation was insufficient:
+  a duplicated loan can be supported through a shared descendant whose forest
+  contains an outstanding mutable loan, so recursive reconstruction can need
+  read-only dereference beyond R(v). K now covers every support forest
   persistent-reachable from a node, including across `shares` boundaries.
-  This closes a construction gap: a duplicated loan can be supported through a
-  shared descendant whose forest contains an outstanding mutable loan.
 - Added a two-pass recursive clone construction using primitive cloning,
   whole-tree `give`, temporary read-only anchors, dereference chains, and
   splicing. Completed the proof of all six clauses of the Clone
