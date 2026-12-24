@@ -1,13 +1,13 @@
 # Continuation Calculus
 
 Status: working draft. The core node representation, ownership rules, and
-jump model are proposed. The clone construction and the heap correspondence
-still need complete proofs.
+jump model are proposed. The heap correspondence still needs complete proofs.
 
 This document defines the continuation calculus, the intermediate level of
 LSLC between the heap model and the lambda calculus. The overall goals are
 described in [`../README.md`](../README.md). The low-level model is in
-[`heap.md`](heap.md), and the high-level language is described in
+[`heap.md`](heap.md), its recursive clone and drop library is in
+[`clone-drop.md`](clone-drop.md), and the high-level language is described in
 [`lambda-calculus.md`](lambda-calculus.md).
 
 ## Scope and design choices
@@ -31,7 +31,8 @@ The following choices define the first version.
   closure.
 - A continuation pointer is consumed if it is a `mutates` root of the active
   mutator. Otherwise the continuation is cloned through a `borrows` pointer
-  and the clone is consumed. The original is left unchanged.
+  using the heap library and the clone is consumed. The original is left
+  unchanged.
 - Existing tagged tuples used as jump messages follow the same consume-or-
   clone rule as continuations.
 - The first version has one mutator. Coroutines, generators, and `pivot` are
@@ -146,47 +147,22 @@ the closure later takes that whole tree back into the active frame.
 
 ## Cloning
 
-Cloning creates a fresh, uniquely owned node with the same symbol and the same
-slot forest as its source. It is used when a node cannot be consumed because
-the active mutator does not uniquely own it.
+The continuation calculus uses the recursive mode-aware `clone` operation
+specified in [`clone-drop.md`](clone-drop.md). It is a library operation over
+the heap primitives, not a continuation-calculus primitive.
 
-Cloning starts from a leaf `borrows` pointer to the source and produces a
-fresh `mutates` root to the clone. It acts recursively according to modes:
+Starting from a leaf `borrows` pointer to a tagged node, `clone` produces a
+fresh uniquely owned node with the same symbol and structurally matching slot
+forest. Every visited pointer of the source must be mutably clear, as defined
+in the library. In particular, cloning a tree with an outstanding
+`borrows+mutates` loan under a visited pointer is forbidden while that tree is
+being mutated.
 
-- A `mutates` tree is cloned into a fresh owned tree. Nodes reached through
-  its `mutates` edges are cloned recursively.
-- A `shares` edge is retained by creating another share of the same target,
-  increasing its reference count.
-- A supported loan structure is duplicated together with its support. A loan
-  below a cloned `mutates` tree points to the corresponding node in the
-  cloned tree; a loan below a retained `shares` tree points to the same
-  target as in the source.
-- If a persistent path used to support a clone crosses a `shares` edge, the
-  shared target is not cloned. Subsequent `mutates` edges below that share
-  remain lazily shared and have no mutation authority.
-
-Clone uses the generalized read-only dereference from the heap model. A
-source pointer may be non-leaf, but it must be **mutably clear**: it may have
-no `borrows+mutates` child or descendant. The read loans created during clone
-are `borrows` or `borrows+shares`, so the pointers used by the clone itself
-remain mutably clear as they accumulate children.
-
-Consequently a tree whose persistent root has a plain `borrows` child can be
-cloned even though the root is no longer a leaf. A tree with an outstanding
-`borrows+mutates` loan under a visited pointer cannot be cloned: that loan may
-mutate an overlapping place, so cloning is forbidden while the tree is being
-mutated. Such a node can still be built and consumed as a whole tree when it
-is uniquely owned.
-
-The exact correspondence between original and cloned targets is part of the
-definition of clone and is the main technical item still to be formalised.
-In particular, a clone must preserve H3: every duplicated loan must have a
-supporting persistent path in the clone's own node forest, starting at the
-corresponding copied or retained root.
-
-Cloning is a derived operation over the heap primitives. The primitive heap
-`clone` copies only an empty node; the continuation-level clone uses it
-recursively together with borrowing, sharing, and giving.
+The clone's payload and support-forest correspondence, its construction from
+heap primitives, and its proof obligations are all specified in
+[`clone-drop.md`](clone-drop.md). The continuation calculus only relies on the
+fact that a clone has the same symbol and slot forest and is independently
+owned.
 
 ## Consuming a node
 
@@ -262,13 +238,13 @@ an explicit source mode and permitted result modes:
 - borrowing a persistent root, dereferencing, reborrowing, and copying a
   `borrows` or `borrows+shares` loan;
 - demoting a loan to `borrows`;
-- cloning through `borrows`, fixing a leaf `mutates` root, and sharing a leaf
-  `borrows+shares` loan;
+- fixing a leaf `mutates` root and sharing a leaf `borrows+shares` loan;
 - reading and writing through a leaf loan, with writing requiring
   `borrows+mutates`;
-- discarding a loan or a `shares` root, freeing an empty `mutates` node, and
-  dropping a mutable tree as a derived sequence;
-- construction, cloning, consumption, and jumping as defined above.
+- discarding a loan or a `shares` root and freeing an empty `mutates` node;
+- construction and consumption as defined above;
+- recursive `clone` and `drop` from the heap library;
+- jumping as defined above.
 
 A mode checker takes as input a binding forest and checks that each command's
 required leaf pointers, labels, parent links, and mode transitions are
@@ -299,9 +275,6 @@ respect to other mutators. The following lemmas are required.
   H1–H5 and produces a complete node of the declared shape.
 - **Consumption.** Taking every root tree of a complete node and freeing the
   empty node preserves H1–H5 and exposes exactly the node's slot forest.
-- **Clone.** The recursive clone operation preserves H1–H5 and produces a
-  complete node with the same shape as its source and with independent
-  ownership of all cloned mutable structure.
 - **Jump.** Every jump consists only of valid heap steps, leaves the selected
   case's bindings in Fₘ, and leaves no old bindings behind.
 - **Mode soundness.** If a command passes the mode checker, every heap
@@ -309,13 +282,12 @@ respect to other mutators. The following lemmas are required.
   preservation proofs then establish all heap invariants.
 
 Construction and consumption have direct proofs from the corresponding
-whole-tree operations and H2/H3. The clone correspondence and the linear,
-frame-cleaning discipline for jumps remain to be written in full.
+whole-tree operations and H2/H3. Recursive clone and drop preserve the
+invariants by the results in [`clone-drop.md`](clone-drop.md). The linear,
+frame-cleaning discipline for jumps remains to be written in full.
 
 ## Open issues
 
-- Formalise the target correspondence used by clone, including the case where
-  a supporting persistent path crosses a `shares` edge.
 - Decide whether the disjoint-operand restriction on jumps should remain in
   the first version or be replaced by an explicit ancestry condition.
 - Determine which target-node leaf conditions the mode checker can establish

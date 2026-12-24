@@ -232,3 +232,21 @@
   node, distinct from the continuation and message nodes. A jump replaces its
   control state and local forest while retaining m's identity; it does not
   pivot into the continuation node.
+
+### Modularised clone and drop as heap-library operations
+
+- Created `docs/clone-drop.md` for recursive `clone` and `drop`. Both are
+  composite algorithms built only from heap primitives and avoid continuation
+  or lambda-calculus concepts.
+- Kept the heap model's primitive clone step, which copies one empty node, and
+  removed recursive clone/drop descriptions from `docs/heap.md`. Heap proofs
+  now state that finite composites of atomic operations preserve H1–H5.
+- Moved the drop construction into the library: take each root tree from the
+  target node under a mutable loan, discard its loans, recursively drop a
+  `mutates` tree or discard/share-drop a `shares` root, then free the empty
+  target node.
+- Moved the mode-aware recursive clone specification and the settled rule that
+  cloning is forbidden under an outstanding `borrows+mutates` loan.
+- Reduced the continuation calculus clone discussion to its use of the library
+  and moved clone construction/proof work to the heap-library section of
+  `plan.md`.

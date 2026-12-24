@@ -6,7 +6,9 @@ This document records the mathematical model and invariants of LSLC. It begins
 with the heap graph and its loan invariants. The continuation calculus and
 lambda calculus are documented separately in
 [`continuations.md`](continuations.md) and
-[`lambda-calculus.md`](lambda-calculus.md).
+[`lambda-calculus.md`](lambda-calculus.md). Reusable recursive clone and drop
+algorithms built from the heap primitives are specified in
+[`clone-drop.md`](clone-drop.md).
 
 ## Motivation for the five modes
 
@@ -256,11 +258,6 @@ with Eᵥ = ∅ and rc(v) = 1. Remove e and v.
 Because e is a leaf, it has no descendants; because v has no outgoing
 edges, Fᵥ is empty.
 
-**Dropping a node.** Freeing a node with outgoing pointers is a composite
-operation: use a mutable loan to the node to take or discard its children, and
-then free the node. This is the recursive `drop` operation; it is a sequence of
-the primitive steps in this section, not a single step.
-
 ### Loans and borrowing
 
 **Loan from a persistent root.** Let p be a leaf root of Fₘ, pointing
@@ -317,7 +314,7 @@ available only for the two modes that are not affine.
 `borrows+shares`. Change its label to `borrows` in place. The forest position
 is unchanged.
 
-### Access, clone, and sharing
+### Access, primitive cloning, and sharing
 
 **Reading.** Let p be a leaf loan of any mode, pointing to v. Reading
 returns the payload of v. It does not modify the graph.
@@ -326,12 +323,11 @@ returns the payload of v. It does not modify the graph.
 Writing replaces the payload of v with the new value. It does not modify the
 graph.
 
-**Cloning.** Let p be a leaf `borrows` loan pointing to v. Allocate a
-fresh node w with the same payload as v and add a fresh `mutates` root
-to w in Fₘ. The source pointer remains a `borrows` loan. If the node
-type has outgoing pointers, cloning its contents is a recursive sequence of
-clones, reads, and gives; the primitive step above is the copy of one empty
-node.
+**Primitive cloning.** Let p be a leaf `borrows` loan pointing to v.
+Allocate a fresh node w with the same payload as v and add a fresh `mutates`
+root to w in Fₘ. The source pointer remains a `borrows` loan. This primitive
+step copies one empty node. The recursive algorithm for copying a node's
+outgoing pointers is in [`clone-drop.md`](clone-drop.md).
 
 **Fix.** Let p be a leaf `mutates` root of Fᵤ pointing to v. Change
 the label of p to `shares`. The forest position is unchanged (it remains a
@@ -429,8 +425,9 @@ number of its outgoing pointers. No step searches for a global path or
 computes reachability.
 
 We now prove that every atomic operation preserves H1–H5. The proof is by
-induction over atomic steps. Dropping a node is a finite sequence of primitive
-steps and therefore follows by iterating the induction.
+induction over atomic steps. Composite algorithms such as `clone` and `drop`
+are finite sequences of primitive steps and therefore follow by iterating the
+induction.
 
 For the induction, the operations are partitioned exhaustively into the
 following groups:
@@ -839,9 +836,10 @@ u unique. Finally `pivot` creates only a persistent leaf root and no loan.
 Thus no step creates the first loan with no supporting path avoiding f, and
 H5 is preserved.
 
-This completes the induction. Every atomic operation preserves H1–H5;
-dropping a node preserves them by iteration; and no separate mode check or
-conflict check is required by the operational definitions.
+This completes the induction. Every atomic operation preserves H1–H5, so any
+finite composite operation built from them, including the library algorithms
+in [`clone-drop.md`](clone-drop.md), preserves them too; no separate mode
+check or conflict check is required by the operational definitions.
 
 ## Points still to settle
 

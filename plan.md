@@ -3,17 +3,22 @@
 Repository layout:
 - `README.md` describes the overall goals.
 - `docs/heap.md` contains the heap model, invariants, and operational rules.
+- `docs/clone-drop.md` contains the reusable recursive clone and drop library.
 - `docs/continuations.md` is for the continuation calculus.
 - `docs/lambda-calculus.md` is for the lambda calculus.
 
 ## Heap model
 - [open] Refine overlap and ownership to ranges or places inside nodes for array slices; see `docs/heap.md`.
 
+## Heap library
+- [open] Complete the recursive clone target correspondence and proof, and
+  formalise its construction from heap primitives; see `docs/clone-drop.md`.
+
 ## Continuation calculus
 - [open] Complete the core draft of explicit node shapes, clone/consume
   ownership, jumps, and mode checking; see `docs/continuations.md`.
-- [todo] Formalise cloning and prove construction, consumption, and jump
-  preservation of the heap invariants.
+- [todo] Prove construction, consumption, and jump preservation of the heap
+  invariants, using the clone and drop library.
 - [todo] Add deferred control features such as shared invocation, `pivot`,
   coroutines, and generators.
 
