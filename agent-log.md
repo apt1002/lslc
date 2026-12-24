@@ -150,3 +150,9 @@
   uninterrupted H1–H5 sequence, and placed Lemma 1 and the loan-class
   consequences at the start of the proofs section before the leaf-support
   lemma.
+- Promoted the leaf-support property to H6 immediately after H5, using the
+  existential form "every loan has a supporting persistent path avoiding f"
+  instead of asserting a universal property of all support paths. Converted
+  the former Lemma 2 into `Preservation of H6`, updated H3/H5 citations, and
+  made the H5 sole-`shares` relabelling proof use H6 plus unique incoming
+  persistent edges.
