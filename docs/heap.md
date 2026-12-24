@@ -207,12 +207,6 @@ edge in the shared class lies below a shared path and does not confer mutation
 permission; it can only be an effective mutation in the mutable class. These
 facts narrow the cases that H5 needs to consider, but do not replace it.
 
-`pivot` preserves the class of every node. Before the pivot, m and u are both
-mutable, and after it m is still mutable because u has a `mutates`-path to m
-via the reversed edge. Any `shares`-path from either old node to another node
-still contains the same `shares` edge, so shared nodes remain shared and
-mutable nodes remain mutable.
-
 ### H5: Overlapping loans and mutable access
 
 Two pointers overlap when there is a (possibly empty) `mutates`-path from the
