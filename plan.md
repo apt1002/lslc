@@ -12,10 +12,9 @@ Repository layout:
   array slices; see `docs/heap.md`.
 
 ## Heap library
-- [open] Prove the Clone Correspondence Lemma, including preservation of
-  structural cloneability, and finish formalising the recursive clone
-  construction from heap primitives; this is the remaining dependency of the
-  continuation soundness theorem; see `docs/clone-drop.md`.
+- [done] Prove the Clone Correspondence Lemma, including preservation of
+  structural cloneability, and formalise the recursive clone construction from
+  heap primitives; see `docs/clone-drop.md`.
 
 ## Continuation calculus
 - [open] Decide which target-node leaf and mutably-clear guards a future
@@ -28,9 +27,11 @@ Repository layout:
   coroutines, and generators.
 
 ## Lambda calculus
-- [todo] Define the language, its mode checking, and compilation, including
-  the encoding of functions, returns, and tail calls; see
-  `docs/lambda-calculus.md`.
+- [open] Settle and formally specify the source syntax and mode-checking
+  judgements for the explicit-capture core; see `docs/lambda-calculus.md`.
+- [todo] Define source execution semantics and the compilation of calls,
+  returns, and generated continuations into the continuation calculus.
+- [todo] Prove compilation correspondence and mode-checker soundness.
 
 ## Later
 - [todo] Explore high-level language features and their interaction with mode

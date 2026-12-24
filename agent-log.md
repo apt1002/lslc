@@ -345,3 +345,25 @@
   saved parent stack, unlike a pure functional update.
 - Renamed the flagged-slot terminology to **cloneable slots**. Other slots
   may also be cloneable at run time without being flagged as such.
+
+### Clone correspondence proof and initial lambda calculus
+
+- Strengthened structural cloneability K to cover every support forest
+  persistent-reachable from a node, including across `shares` boundaries.
+  This closes a construction gap: a duplicated loan can be supported through a
+  shared descendant whose forest contains an outstanding mutable loan.
+- Added a two-pass recursive clone construction using primitive cloning,
+  whole-tree `give`, temporary read-only anchors, dereference chains, and
+  splicing. Completed the proof of all six clauses of the Clone
+  Correspondence Lemma, including original H1–H5 support, overlap, reference
+  count, and K preservation.
+- Updated the continuation cloneability definition and soundness proof to use
+  the strengthened K and removed the former dependency on an outstanding clone
+  proof.
+- Replaced the lambda-calculus placeholder with an initial explicit-capture,
+  call-by-value design: static and dynamic ontology, modes and parent
+  annotations, core syntax, lambda sites and shapes, call/return messages,
+  compilation sketch, mode-checking goals, proof obligations, and open
+  questions.
+- Updated `plan.md` to record the completed heap library proof and the new
+  lambda-calculus work items.

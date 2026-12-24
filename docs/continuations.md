@@ -1,9 +1,8 @@
 # Continuation Calculus
 
 Status: working draft. The static language, dynamic machine, loan-checker
-theorem, and mutation witness are in place. The theorem depends on the Clone
-Correspondence Lemma in [`clone-drop.md`](clone-drop.md), whose proof remains
-to be completed.
+theorem, and mutation witness are in place. The theorem uses the proved Clone
+Correspondence Lemma in [`clone-drop.md`](clone-drop.md).
 
 This document defines the continuation calculus, the intermediate level of
 LSLC between the heap model and the lambda calculus. The overall goals are
@@ -254,18 +253,19 @@ local forest; they do not make a closure into a mutator.
 
 ### Cloneability invariant
 
-In this first model every payload supports cloning. For a node v, let R(v)
-be the set of nodes reachable from v by a path of zero or more `mutates`
-edges. A node v is **cloneable**, written K(v), when no support forest Fᵤ
-with u ∈ R(v) contains a `borrows+mutates` edge. Equivalently:
+In this first model every payload supports cloning. A node v is
+**cloneable**, written K(v), when no support forest Fᵤ with u reachable from
+v by zero or more persistent edges contains a `borrows+mutates` edge.
+Equivalently:
 
 - Fᵥ contains no `borrows+mutates` edge; and
-- every `mutates` edge in Fᵥ targets a cloneable node.
+- every persistent edge in Fᵥ targets a cloneable node.
 
 The recursion is well founded because the heap graph is finite and acyclic.
 Thus K(v) is precisely the clone precondition of
 [`clone-drop.md`](clone-drop.md): it forbids an outstanding mutable loan
-anywhere in the mutable region that recursive cloning would copy.
+anywhere in the mutable region that recursive cloning would copy and along
+any supporting persistent path that crosses a `shares` boundary.
 
 The continuation machine maintains three cloneability invariants at command
 boundaries:
@@ -458,8 +458,8 @@ check beyond the guard that its source binding is flagged.
 
 We prove the following theorem by induction over execution.
 
-**Theorem (Loan-checker soundness).** Assume the Clone Correspondence Lemma
-of [`clone-drop.md`](clone-drop.md). Let Π be a well-moded program. Start
+**Theorem (Loan-checker soundness).** By the Clone Correspondence Lemma of
+[`clone-drop.md`](clone-drop.md), let Π be a well-moded program. Start
 execution in a command boundary whose heap satisfies H1–H5, shape
 correspondence, and the three cloneability invariants, and whose binding
 context Δ maps bijectively to Eₘ preserving modes and parents with every
@@ -477,13 +477,10 @@ and invariant I1.
 **Lemma (cloneability propagation).** If K(u) and there is a persistent path
 from u to v, then K(v). In particular, if K(u) and f ∈ Fᵤ, then K(tgt(f)).
 
-*Proof.* Let P be a persistent path from u to v. If P contains a `shares`
-edge, prepend a persistent path from a mutator to u, which exists by the
-partition lemma, to see that v is shared; I1 gives K(v). Otherwise
-P is a `mutates`-path, so v ∈ R(u) and R(v) ⊆ R(u). Since K(u) says that no
-F_z with z ∈ R(u) contains a `borrows+mutates` edge, K(v) follows. For
-f ∈ Fᵤ, use f itself when f is persistent, or H3's supporting persistent
-path when f is a loan. ∎
+*Proof.* The first claim follows directly from the definition of K, because
+every persistent node reachable from v is also persistent-reachable from u.
+For f ∈ Fᵤ, use f itself when f is persistent, or H3's supporting persistent
+path from u to tgt(f) when f is a loan. ∎
 
 **Invariant I1.** Only `fix` can make a previously mutable node shared.
 `share` upgrades a `borrows+shares` loan whose target is already shared by
@@ -491,18 +488,22 @@ H3. Construction moves existing `shares` edges and clone duplicates them,
 but their targets were already shared. Discarding a `shares` pointer only
 removes shared status. For `fix y`, the rule requires flag(y), so I3 gives
 K(v) for the target v. Every node newly made shared is reachable from v by a
-persistent path. Nodes reached through a `shares` edge were already shared;
-nodes reached from v by a `mutates`-path lie in R(v) and satisfy K by K(v)
-and the definition of R. Thus I1 is preserved.
+persistent path, and K(v) says that all such nodes and their support forests
+satisfy K. Nodes reached through a `shares` edge were already shared, and
+the new shared node itself is reachable from v by the newly relabelled edge,
+so K(v) applies to it as well. Thus I1 is preserved.
 
 **Invariant I2.** Construction requires a flagged binding for every cloneable
-slot, so I3 gives K for the target of each such slot in the new node. The
-clone correspondence preserves the payload, slot structure, and K on every
-copied node; any slot target left uncopied is already covered by I2 before
-the clone. No other command changes the outgoing forest of an existing
-stored node: operations such as `fix`, `share`, and `deref` modify Fₘ rather
-than Fᵥ, while `give` inside construction and clone targets only a fresh
-node. Hence I2 holds at the next command boundary.
+`mutates` slot; I3 gives K for those targets, while every `shares` slot
+targets a shared node and therefore satisfies K by I1. The clone
+correspondence preserves the payload, slot structure, and K on every copied
+node. A copied persistent edge whose target is left uncopied is a `shares`
+edge to an existing shared node, and all other copied persistent targets lie
+inside the copied set and satisfy K by item 5 of the Clone Correspondence
+Lemma. No other command changes the outgoing forest of an existing stored
+node: operations such as `fix`, `share`, and `deref` modify Fₘ rather than
+Fᵥ, while `give` inside construction and clone targets only a fresh node.
+Hence I2 holds at the next command boundary.
 
 **Invariant I3.** We check each flag rule. Root loan, reborrow, copy, and
 demote preserve the target, so a flagged source gives a flagged result. For
@@ -510,8 +511,9 @@ demote preserve the target, so a flagged source gives a flagged result. For
 the target of slot s; if L is `borrows+shares`, H3 says that target is
 shared, so I1 gives K. Construction checks every cloneable slot, and its new
 `mutates` root is flagged only for a cloneable shape: there is no
-`borrows+mutates` slot and every `mutates` slot is a cloneable slot and hence
-targets a cloneable node, so the new root satisfies K. `clone` requires a
+`borrows+mutates` slot, every `mutates` slot is a cloneable slot and hence
+targets a cloneable node, and every `shares` slot targets a shared node and
+satisfies K by I1, so the new root satisfies K. `clone` requires a
 flagged source, so K(v) holds; item 5 of the Clone Correspondence Lemma gives
 K for the fresh copy. `fix` keeps its required flag, `share` has an already
 flagged `borrows+shares` source, and the rc = 1 outcome of discarding a
@@ -552,12 +554,13 @@ The clone algorithm relies on the Clone Correspondence Lemma in
 the source payload, slots, modes, and parents, leaves the source unchanged,
 preserves K on copied nodes, and uses only steps preserving H1–H5. Moreover,
 the static rule supplies a flagged leaf `borrows` binding, so K(v) holds.
-Thus every forest Fᵤ with u ∈ R(v) contains no `borrows+mutates` edge, every
-slot pointer in those forests is mutably clear, and the recursive read-only
-dereferences used by clone cannot fail their precondition. The working
-loan remains mutably clear because clone adds only `borrows` and
-`borrows+shares` children. Given the lemma, the static clone rule adds
-precisely the fresh flagged `mutates` binding produced at run time.
+Thus every forest reachable from v by a persistent path contains no
+`borrows+mutates` edge, every slot pointer along a supporting persistent path
+is mutably clear, and the recursive read-only dereferences used by clone
+cannot fail their precondition. The working loan remains mutably clear
+because clone adds only `borrows` and `borrows+shares` children. Given the
+lemma, the static clone rule adds precisely the fresh flagged `mutates`
+binding produced at run time.
 
 At a jump, dispatch observes the two payload symbols before any destructive
 step. If no case exists, the heap is unchanged and the state is stuck. If a
@@ -580,10 +583,9 @@ partway through. The only possible failures are a missing dispatch case or a
 target-node guard in an atomic primitive; both occur before any heap change
 and leave a valid heap and context. ∎
 
-The proof is conditional on the Clone Correspondence Lemma stated in
-[`clone-drop.md`](clone-drop.md), whose proof is still outstanding. All other
-heap operations used above already have preservation proofs in
-[`heap.md`](heap.md).
+The proof uses the Clone Correspondence Lemma proved in
+[`clone-drop.md`](clone-drop.md). All other heap operations used above have
+their preservation proofs in [`heap.md`](heap.md).
 
 The theorem is a safety and heap-preservation result. It does not promise
 that execution can always continue: missing dispatch cases and failed local
@@ -668,9 +670,9 @@ fields of heap nodes; a flagged binding is sound exactly when its target
 satisfies K.
 
 The statement rules above have direct heap realizations, and the soundness
-proof reduces every completed step to a proved heap primitive. The remaining
-dependency is the proof of the Clone Correspondence Lemma in
-[`clone-drop.md`](clone-drop.md): successful cloning must preserve payload,
+proof reduces every completed step to a proved heap primitive. Recursive
+cloning is covered by the Clone Correspondence Lemma in
+[`clone-drop.md`](clone-drop.md): successful cloning preserves payload,
 shape, support, and cloneability correspondence while leaving the source
 unchanged.
 
@@ -681,8 +683,6 @@ unchanged.
   loan checker, so these remain guarded stuck transitions for now.
 - Decide how ground data and payload types should be presented at this level;
   they are used only as an illustrative extension in the witness.
-- Complete the proof of the Clone Correspondence Lemma in
-  [`clone-drop.md`](clone-drop.md), on which the soundness theorem depends.
 
 ## Deferred features
 
