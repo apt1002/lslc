@@ -8,9 +8,16 @@ Repository layout:
 
 ## Heap model
 - [open] Refine overlap and ownership to ranges or places inside nodes for array slices; see `docs/heap.md`.
+- [open] Decide whether a tree containing a supported `borrows+mutates` loan
+  needs a specialized heap operation to become cloneable.
 
 ## Continuation calculus
-- [todo] Define the calculus, its mode checking, and its relationship to the heap model; see `docs/continuations.md`.
+- [open] Complete the core draft of explicit node shapes, clone/consume
+  ownership, jumps, and mode checking; see `docs/continuations.md`.
+- [todo] Formalise cloning and prove construction, consumption, and jump
+  preservation of the heap invariants.
+- [todo] Add derived function/return syntax, then deferred control features
+  such as shared invocation, `pivot`, coroutines, and generators.
 
 ## Lambda calculus
 - [todo] Define the language, its mode checking, and compilation; see `docs/lambda-calculus.md`.

@@ -164,3 +164,59 @@
   duplicate leaf and root statements, and the unused `mutable path` and
   `shared path` terms. Renumbered the former H5/H6 to H4/H5 and updated all
   proof references.
+
+### Continuation calculus: initial core design
+
+- Reviewed `~/continuations.zip` for motivation and scope. Kept its separation
+  of static symbols and tags from runtime values, with closures eta-expanded
+  to symbols and jumps selecting cases by tag.
+- Adopted one uniform node representation for closures, argument tuples, and
+  data: a static symbol payload with an explicit slot forest. Mode and parent
+  slot are declared for every slot; there is no inference at this level.
+- Decided that every node is built from whole support trees. This permits a
+  closure to own a persistent root together with a supported loan below it,
+  such as a return closure capturing a data structure and a loan into that
+  structure. Capturing a bare loan whose support remains outside the closure
+  is deferred.
+- Invocation uses a tagged message node. A node under a local `mutates` root
+  is consumed; any other pointer mode is cloned through `borrows` and the
+  clone is consumed. Existing first-class message tuples follow the same rule.
+- Defined consumption as mutable leaf access, taking each root tree from the
+  node, discarding the access loan, and freeing the empty node. Construction
+  is its reverse using whole-tree `give`.
+- Defined a mode-dependent recursive clone: clone `mutates` trees, retain
+  `shares` by adding a share, and duplicate supported loan structure with the
+  corresponding target in the clone.
+- Recorded a limitation discovered during the design pass: a suspended tree
+  whose persistent root has a loan child is not a leaf and cannot be
+  traversed through a borrowed pointer by the existing heap primitives. Such
+  a node can be built and consumed when uniquely owned, but not cloned
+  through `borrows` without a new heap primitive.
+- Deferred the semantic type checker. The mode checker uses only explicit
+  slot shapes and does not need to distinguish code symbols from data
+  constructors; a missing dispatch case is simply stuck. Some target-node
+  leaf conditions can remain runtime local side conditions initially.
+
+### Generalized read-only dereference
+
+- Discovered that clone cannot traverse a suspended support forest if every
+  used pointer must be a leaf. Agreed to relax dereference for read-only
+  results: when producing `borrows` or `borrows+shares`, the two pointers need
+  not be leaves, but they must have no `borrows+mutates` child. By H4's
+  ancestor condition this is equivalent to having no `borrows+mutates`
+  descendant. Mutable dereference still requires leaf pointers.
+- Rejected the still wider rule that only the destination pointer must lack a
+  mutable child. A non-leaf destination with a plain `borrows` child plus a
+  newly created `borrows+mutates` child would violate H4 when the targets
+  overlap.
+- Also rejected allowing f to have a `borrows+mutates` child even for a
+  read-only result. That child may mutate an overlapping place, so a read
+  pointer cannot safely be created. A source tree containing such a loan is
+  therefore simply not cloneable.
+- Updated `docs/heap.md` with the generalized rule and the H3/H4/H5 proof
+  arguments. A read-only insertion can use a non-leaf mutably-clear parent;
+  H4 forces every conflicting mutable pointer to be an ancestor, while H5's
+  leaf premise is either discharged or contradicted by mutability clearance.
+- Repeated read-only dereference adds only read loans, so clone's working
+  pointers remain mutably clear. Rebuilding the clone forest can still use the
+  ordinary leaf-constrained construction operations in a fresh tree.
