@@ -104,29 +104,55 @@ w; for a copied edge whose target w lies outside R(v), the target remains w.
 Thus a duplicated `shares` edge retains the original shared target, as does a
 duplicated loan whose target lies beyond a `shares` boundary.
 
+A node v is **cloneable**, written K(v), if no support forest Fᵤ with
+u ∈ R(v) contains a `borrows+mutates` edge. Equivalently, Fᵥ contains no
+`borrows+mutates` edge and every `mutates` edge in Fᵥ targets a cloneable
+node. The equivalence is well founded because R(v) is a finite tree. This
+is a structural condition, separate from whether a payload type supports
+cloning; in this model every payload type does.
+
 ### Clone precondition
 
 A pointer is **mutably clear** if it has no `borrows+mutates` child in its
 forest. By H4's ancestor condition, this is equivalent to having no
 `borrows+mutates` descendant.
 
-Every source pointer traversed while cloning must be mutably clear. The
-algorithm uses generalized read-only dereference, so those pointers need not
-be leaves. Repeated read loans created by cloning are `borrows` or
-`borrows+shares`, so the working pointers remain mutably clear as children
-accumulate.
+The precondition for `clone(p)` is K(v). It implies that every edge in every
+support forest Fᵤ with u ∈ R(v) is mutably clear: a
+`borrows+mutates` child would itself be a `borrows+mutates` edge in Fᵤ,
+which K(v) forbids. The algorithm uses generalized read-only dereference,
+so those pointers need not be leaves. Repeated read loans created by cloning
+are `borrows` or `borrows+shares`, so the working pointers remain mutably
+clear as children accumulate.
 
-In particular, a tree containing an outstanding `borrows+mutates` loan under
-a visited pointer is not cloneable. Cloning a place while it is being mutated
-is forbidden. The caller must finish and repay that mutable loan before
-cloning.
+In particular, a tree containing an outstanding `borrows+mutates` loan
+anywhere in the visited mutable region is not cloneable. Cloning a place while
+it is being mutated is forbidden. The caller must finish and repay that
+mutable loan before cloning.
+
+### Precondition safety
+
+Assume K(v). The source p is a leaf `borrows` loan. Every Fᵤ with u ∈ R(v)
+contains no `borrows+mutates` edge, so H4 makes every slot pointer in those
+forests mutably clear; read-only dereference from p is therefore permitted
+even when a source slot is not a leaf. Copying a `mutates` slot recurses into
+its target, which lies in R(v) and again satisfies K. Duplicating a `shares`
+slot uses read-only dereference and sharing; duplicating a `borrows+shares`
+slot uses read-only dereference with mode `borrows+shares`; duplicating a
+`borrows` slot uses read-only dereference with mode `borrows`. Fresh nodes
+are populated by whole-tree primitive construction. None of these steps
+needs a `borrows+mutates` pointer, and a source slot is never required to
+be a leaf; the only leaf pointers are fresh access loans on fresh nodes.
+Thus K(v) guarantees that every heap primitive used by clone is applicable
+and no precondition can fail after the operation starts. Proving that the
+construction realises the correspondence below remains the separate task of
+the Clone Correspondence Lemma.
 
 ### Clone Correspondence Lemma
 
 **Lemma (Clone Correspondence).** Let the heap graph satisfy H1–H5, let p
-be a leaf `borrows` loan in Fₘ pointing to v, and suppose every edge in every
-support forest Fᵤ with u ∈ R(v) is mutably clear. Then `clone(p)` terminates
-using only permitted heap primitives and produces:
+be a leaf `borrows` loan in Fₘ pointing to v, and suppose K(v). Then
+`clone(p)` terminates using only permitted heap primitives and produces:
 
 1. a fresh node v′ with a leaf `mutates` root x in Fₘ;
 2. a bijection φ : R(v) → R′ onto a set R′ of fresh nodes, with
@@ -137,15 +163,17 @@ using only permitted heap primitives and produces:
    particular, copied `shares` edges retain their original targets and
    increase their reference counts;
 4. all pre-existing edges retain their source, target, label, and parent; x
-   is the only new edge of Fₘ at completion; and H1–H5 hold after the clone.
+   is the only new edge of Fₘ at completion;
+5. every φ(u) with u ∈ R(v) satisfies K; in particular v′ is cloneable; and
+6. H1–H5 hold after the clone.
 
 The edge and target correspondence must also preserve H3 support for every
 duplicated loan. The proof of this lemma is the remaining work for this
 document.
 
-If any visited source edge is not mutably clear, the operation is not
-available: a machine attempting it stops without performing an invalid heap
-step, H1–H5 remain true, and no clone correspondence is claimed.
+If K(v) does not hold, the operation is not available: a machine attempting
+it stops without performing an invalid heap step, H1–H5 remain true, and no
+clone correspondence is claimed.
 
 ### Constructing the copy
 

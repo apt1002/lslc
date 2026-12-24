@@ -290,3 +290,37 @@
   required preservation of H1–H5 and H3 support.
 - Updated continuation, plan, and issue references to name the stated lemma
   and distinguish its statement from its still-outstanding proof.
+- Required each shape slot's parent to be an earlier slot in concrete
+  declaration order, replacing the abstract acyclicity requirement with a
+  directly checkable syntactic rule.
+
+### Structural cloneability and runtime-safety invariant
+
+- Defined a structural cloneability predicate K on heap nodes: no support
+  forest Fᵤ with u ∈ R(v) contains a `borrows+mutates` edge. This is exactly
+  the recursive clone precondition and correctly forbids an outstanding
+  mutable loan even when that loan is itself a leaf.
+- Reworked `clone-drop.md` to use K as the clone precondition. Under K every
+  visited forest is free of `borrows+mutates` edges, so all its slot pointers
+  are mutably clear and the read-only dereferences used by clone cannot fail.
+  Added a precondition-safety argument and required the Clone Correspondence
+  Lemma to preserve K on copied nodes.
+- Added optional `[cloneable]` promises to shape slots. A slot is promised
+  when marked or when its mode is `shares` or `borrows+shares`; a shape is
+  cloneable when it has no `borrows+mutates` slot and every `mutates` slot is
+  promised. Binding flags are checker annotations, not source syntax.
+- Established three continuation-level invariants: shared nodes are K (I1),
+  promised-slot targets are K (I2), and flagged bindings target K (I3).
+  Proved a propagation lemma that K extends along persistent paths and hence
+  to the targets of all slots of a cloneable node.
+- Extended the syntax-directed loan checker: construction verifies promised
+  slot flags and flags a cloneable shape; dereference propagates a source
+  flag or recognises a `borrows+shares` result; `fix` now requires a flagged
+  `mutates` root so sharing cannot create a non-cloneable shared value;
+  clone and non-`mutates` jump operands require flagged leaves; and the
+  rc = 1 outcome of discarding a `shares` root keeps the flag.
+- Updated the soundness theorem and proof to preserve I1–I3 as well as
+  H1–H5 and shape/context correspondence. `fix` is the only operation that
+  creates newly shared nodes, and its flag requirement makes all of them K.
+  Clone now has no failed recursive precondition; atomic target-node guards
+  and missing dispatch cases remain safe stuck transitions before mutation.
