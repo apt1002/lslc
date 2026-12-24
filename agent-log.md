@@ -156,3 +156,11 @@
   the former Lemma 2 into `Preservation of H6`, updated H3/H5 citations, and
   made the H5 sole-`shares` relabelling proof use H6 plus unique incoming
   persistent edges.
+- Renamed the title of `docs/heap.md` from "Design" to "Heap Model".
+- Removed unused definitions from `docs/heap.md`: the global edge set `E`
+  (inlining reference counts), the path-level lexicographic order, and the
+  now-inlined H4 loan-path-support invariant. Also removed unused `src(e)`,
+  `ancestor-or-self`, `children(e)`, the unused heap-graph name `H`,
+  duplicate leaf and root statements, and the unused `mutable path` and
+  `shared path` terms. Renumbered the former H5/H6 to H4/H5 and updated all
+  proof references.
