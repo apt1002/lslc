@@ -61,6 +61,23 @@ Let p be a leaf `borrows` loan in Fₘ pointing to a node v. The operation
 `clone(p)` produces a fresh node v′ with a `mutates` root in Fₘ, along with
 a recursive copy of v's outgoing support forest.
 
+A supporting persistent path need not be homogeneous. Because `fix` is
+shallow, a path can begin with `mutates` edges, contain a `shares` edge, and
+then continue with `mutates` edges below the shared node. This pattern has no
+analogue in a conventional unique-ownership tree, so cloning must handle it
+explicitly.
+
+For example, suppose a loan l : v → d is supported by the persistent path
+
+    v →ₘ a →ₘ b →ₛ c →ₘ d
+
+Cloning v copies a and b, but replaces b →ₛ c by another `shares` edge to
+the same c. Nothing beyond c is copied: c →ₘ d remains on the original shared
+c, where it confers no mutation authority under lazy `fix`. Consequently the
+cloned loan targets the same d. More generally, the copier follows `mutates`
+edges until it reaches a `shares` edge, duplicates that share, and does not
+continue the correspondence into copied targets beyond it.
+
 The copy is determined by modes:
 
 - The payload of v is copied by the primitive heap `clone` step.
@@ -72,7 +89,7 @@ The copy is determined by modes:
   A loan below a copied `mutates` tree points to the corresponding copied
   target. A loan below a retained `shares` tree points to the same target as
   in the source.
-- If a supporting persistent path crosses a `shares` edge, the shared target
+- If a supporting persistent path contains a `shares` edge, the shared target
   is not copied. `mutates` edges below that share remain lazily shared and
   confer no mutation authority.
 

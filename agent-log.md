@@ -250,3 +250,7 @@
 - Reduced the continuation calculus clone discussion to its use of the library
   and moved clone construction/proof work to the heap-library section of
   `plan.md`.
+- Expanded the clone documentation to explain lazy-shared support paths with
+  the example `v →ₘ a →ₘ b →ₛ c →ₘ d`: copying follows `mutates` edges until
+  the first `shares` edge, duplicates that share, and leaves later targets
+  uncopied. Replaced “crosses a `shares` edge” with “contains a `shares` edge”.
