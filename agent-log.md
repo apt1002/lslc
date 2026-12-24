@@ -103,3 +103,24 @@
   mutator has no supporting path to p's source. For p in Fᵤ with u ≠ m,
   deriving such a loan through p makes the mutator's leaf pointer to u
   non-leaf, so u is no longer mutably accessible while the loan exists.
+
+### Pivot operation
+
+- Added `pivot`: when a mutator m has a leaf `mutates` edge e : m → u, m
+  removes e from Fₘ, ceases to be a mutator, and adds a fresh `mutates` edge
+  e′ : u → m as a leaf root of Fᵤ, making u the new mutator. The operation is
+  self-inverse by pivoting on e′.
+- No pointers stored at m or u move except the reversed edge: Eₘ \ {e} stays
+  at m and Eᵤ stays at u. This supports growing and shrinking stack frames and
+  switching between coroutines or generators.
+- Recorded the consequence that e is the only incoming edge of u: another
+  incoming persistent edge would violate H2, and an incoming loan would give
+  a supporting path through e, either reaching the mutator m or placing the
+  loan below the leaf e. Pivot therefore leaves u with no incoming edges and
+  gives m the unique incoming persistent edge e′.
+- Updated the per-node forest scope statement: pivot is the sole operation that
+  touches two forests, Fₘ and Fᵤ.
+- Followed through the invariants: H1 acyclicity and rc, H2 unique ownership,
+  H3 support paths, H5 conflict ordering, and the mutable/shared partition are
+  all preserved. Pivot creates no new overlap among pre-existing targets; its
+  only new target is m in Fᵤ, and no pre-existing Fᵤ target can overlap m.
