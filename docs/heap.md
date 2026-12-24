@@ -261,8 +261,9 @@ parent.
 
 **Leaf rule.** A step that uses a pointer requires it to be a leaf. This
 includes reading, writing, borrowing, dereferencing, reborrowing, copying,
-demoting, fixing, sharing, cloning, taking, giving, and freeing. The explicit
-exception is discarding a loan, which may be applied to a non-leaf edge.
+demoting, fixing, sharing, cloning, taking, and freeing. There are two
+exceptions: discarding a loan may be applied to a non-leaf edge, and giving a
+pointer may move a non-leaf edge together with its descendants.
 
 **Splicing a loan.** To discard a loan e ∈ Eᵤ:
 
@@ -382,19 +383,23 @@ as a child of p. Apply the conflict check to e. The root p is now
 not a leaf and is suspended.
 
 **Dereference.** Let p be a leaf loan in Fₘ pointing to u, and let
-f ∈ Eᵤ be a pointer from u to v. Choose a loan mode L for the new edge.
-Add a fresh leaf edge e : m → v with mode L as a child of p. Apply the
-conflict check. Let R be the persistent path from u to v given by f
+f ∈ Eᵤ be a leaf pointer from u to v. Choose a loan mode L for the new
+edge. Add a fresh leaf edge e : m → v with mode L as a child of p. Apply
+the conflict check. Let R be the persistent path from u to v given by f
 itself if f is persistent, or by f's supporting path if f is a loan. The
-supporting path for e is p's supporting path followed by R. The mode L
-must be compatible with this path:
+supporting path for e is p's supporting path followed by R. The mode L is
+chosen as follows:
 
-- if p is `borrows`, then L is `borrows`;
-- if p is `borrows+mutates`, then L is `borrows`; it may also be
-  `borrows+mutates` when R is a `mutates`-path, or `borrows+shares` when
-  R is `shares`-ended; and
-- if p is `borrows+shares`, then L is `borrows`, or `borrows+shares`
-  when R is `shares`-ended.
+- `borrows` is always permitted;
+- if f is `shares` or `borrows+shares`, L may also be `borrows+shares`,
+  irrespective of the mode of p;
+- if f is `mutates` or `borrows+mutates` and p is `borrows+mutates`, L may
+  also be `borrows+mutates`;
+- no other mode is permitted.
+
+The `borrows+shares` choice makes the supporting path `shares`-ended. The
+`borrows+mutates` choice makes it a `mutates`-path, because p's support and
+R are both `mutates`-paths.
 
 **Reborrowing.** Reborrowing is a special case of borrowing: if p is a
 leaf loan in Fₘ, attach a fresh leaf loan e with the same target as p as
@@ -473,26 +478,36 @@ and its support is the concatenation of p's support and the support of e
 in Fᵤ. The parent p becomes non-leaf when e is a loan.
 
 **Giving a pointer.** Let p be a leaf `borrows+mutates` loan in Fₘ
-pointing to u, and let e be a leaf edge of Fₘ pointing to v. The mutator
-gives e to u:
+pointing to u, and let e be any edge of Fₘ pointing to v. The pointer e need
+not be a leaf. If e is a loan, let q = parent(e). The recipient must be the
+parent's target, so u = tgt(q), and the two targets must differ: u ≠ v. The
+mutator gives e to u:
 
-- remove e from Fₘ;
-- add a fresh edge e′ in Fᵤ with the same target v and label as e;
+- remove e and its whole support subtree from Fₘ;
+- replace that subtree in Fᵤ by a corresponding subtree with source u, whose
+  root is a fresh edge e′ : u → v with the same target and label as e;
 - if e is persistent, e′ is a new root of Fᵤ;
-- if e is a loan, choose a parent r ∈ Eᵤ, and attach e′ as a child of r;
-  the destination r must be a leaf and must satisfy the support and
-  conflict checks. Here the source is u, so the supporting path must start
-  from u and reach v. The step does not compute this path; it takes the
-  witness r from the mode-checked program. The heap operation itself
-  attaches the edge to r in the local forest.
+- if e is a loan, choose a parent r ∈ Eᵤ and attach e′ as a child of r; the
+  destination r must be a leaf and must satisfy the support and conflict
+  checks;
+- the children of e become children of e′, and their descendants retain their
+  parent relations.
+
+The support and conflict checks apply to every moved loan edge inserted into
+Fᵤ, including e′ when e′ is a loan.
+
+The parent witness r is still needed. The restrictions u = tgt(q) and u ≠ v
+ensure by H3 that a persistent path from u to v exists, but not which edge
+of Eᵤ begins it. The step takes r from the mode-checked program rather than
+searching the heap graph.
 
 The resulting graph must remain acyclic. For the leaf cases this follows from
-the acyclicity of the original graph and the uniqueness of the ownership path;
-the general case is one of the proof obligations in the next section.
+the acyclicity of the original graph and the uniqueness of the ownership path.
+The general case, including a moved support subtree, is one of the proof
+obligations in the next section.
 
-The pointer taken or given must be a leaf, so that its subtree is not lost. A
-pointer that has children can first be discarded (with splicing) or have its
-loans discarded.
+The pointer taken must be a leaf, so that its subtree is not lost. The pointer
+given need not be a leaf: its children move with it to the recipient forest.
 
 ## Local axioms and proof obligations
 
@@ -504,12 +519,16 @@ reachability.
 
 The principal proof obligations are:
 
-- **Preservation of the forest.** Every insertion adds a leaf, every removal
-  removes a leaf or splices a loan, and `splice` preserves the ancestor relation
-  among all remaining edges. This is the structural part of H3.
-- **Leaf discipline and no bypass.** Only a leaf may be used. The only
-  exception is discarding a loan. In particular, a mutable loan that has an
-  overlapping read loan as a descendant is not a leaf and cannot be used.
+- **Preservation of the forest.** An ordinary insertion adds a leaf, and giving
+  moves a support subtree without changing its internal ancestor relations.
+  Discarding removes a leaf or splices a loan, and `splice` preserves the
+  ancestor relation among all remaining edges. Removing a subtree during a give
+  likewise preserves ancestor relations among the edges left in the source
+  forest. This is the structural part of H3.
+- **Leaf discipline and no bypass.** Only a leaf may be used, except for
+  discarding a non-leaf loan and moving a non-leaf loan or persistent pointer
+  as part of a give. In particular, a mutable loan that has an overlapping read
+  loan as a descendant is not a leaf and cannot be used.
 - **Conflict ordering.** The conflict check on insertion preserves H5. In
   particular, a new mutable loan cannot be created when an overlapping read
   loan exists in the forest.
@@ -537,10 +556,11 @@ operation at a time. The current status is:
 - **H1:** the finite, root, and reference-count parts are immediate from the
   allocation, free, sharing, and discard rules. Acyclicity of `take` is
   immediate because a mutator has no incoming edges: the moved edge cannot
-  complete a path back to the mutator. Acyclicity of `give` for the general
-  loan case still needs the argument that the destination node cannot be an
-  ancestor of the pointer's target; this should follow from the leaf rule and
-  H2, but it has not been written out.
+  complete a path back to the mutator. Acyclicity of `give` for a loan still
+  needs the argument that the destination node cannot be an ancestor of the
+  pointer's target. Giving a non-leaf also requires showing that moving its
+  support subtree cannot introduce a cycle. These should follow from H2 and
+  the leaf rule, but have not been written out.
 - **H2:** preserved by every operation. Allocation and cloning give a fresh
   node its sole incoming edge; taking and giving move a persistent edge without
   changing the number of incoming persistent edges at its target; and `fix`
@@ -575,22 +595,34 @@ modes still needs an operational notion of the effective path.
 
 - **Effective mode in local rules.** A `borrows+mutates` or `mutates` edge
   below a `shares` edge is not an effective mutation. To decide `write`,
-  `dereference` mode, `give` support, and whether a `borrows+shares` supporting
-  path is `shares`-ended locally, the mutator needs to know the effective mode
-  and final label of the path. The options are to carry an effective mode on
-  each local pointer or to let the continuation calculus perform the check.
-  This choice should be settled before the proof is formalised.
+  `give` support, and whether a `borrows+shares` supporting path is
+  `shares`-ended locally, the mutator needs to know the effective mode and
+  final label of the path. The options are to carry an effective mode on each
+  local pointer or to let the continuation calculus perform the check. This
+  choice should be settled before the proof is formalised.
 - **Giving a loan pointer.** When a loan is given to a node, the destination
-  needs a persistent path to the loan's target. The current axiom takes a
-  parent witness r in the destination forest rather than searching for the
-  path, but the mode-checking rules that produce this witness are still to be
-  written. It should be checked whether this witness can always be made local
-  (for example, by requiring the loan to be moved only along an existing
-  persistent tree).
+  now has to be the target of the loan's parent, with different targets for
+  the loan and its parent. This guarantees a nonempty persistent path from the
+  destination to the loan's target, but the first edge r of that path is still
+  a witness rather than something the step can find locally. The rules that
+  produce this witness and check a moved subtree remain to be written. Under
+  current H5 and the leaf rule, a `borrows+mutates` loan cannot satisfy these
+  conditions while the recipient is reached by a leaf `borrows+mutates` loan
+  p: p and the loan would overlap and have to be comparable, but p cannot be
+  an ancestor of e and e cannot be an ancestor of p.
 - **Acyclicity of `give`.** A persistent pointer given to a node could in
   principle point back into the node's descendant subtree. The leaf rule and
   unique ownership should prevent this for mutable pointers, but the general
-  shared case needs a proof or an explicit local acyclicity condition.
+  shared case, and the case where a given non-leaf moves its support subtree,
+  need a proof or an explicit local acyclicity condition.
+- **Discharging conflict checks.** The conflict check is currently invoked for
+  loans from persistent roots, dereferences, reborrows, takes, and gives.
+  Some of these checks appear to follow from the modes and existing
+  invariants. For example, `shares`-ended targets cannot overlap mutable
+  targets by H2 and H3, and a new child of a leaf mutable parent that overlaps
+  an existing loan is already forced by H5 to sit below that loan. A
+  case-by-case classification is still needed; `give`, which inserts into
+  another node's forest, requires particular care.
 - Array slices will require a place-level refinement of overlap to ranges
   inside a node. Disjoint slices of the same node must remain incomparable so
   that they can be mutated concurrently, while partially overlapping slices

@@ -56,3 +56,16 @@
   pointers, plus comparability of overlapping pointers labelled from
   {`mutates`, `borrows`, `borrows+mutates`}. Pairs of two `borrows` pointers
   are exempt because copying deliberately creates sibling read loans.
+- Dereference mode now depends only on the labels of the traversed pointer f
+  and the parent loan p: `shares`/`borrows+shares` permit `borrows+shares`,
+  and `mutates`/`borrows+mutates` permit `borrows+mutates` when p is
+  `borrows+mutates`; `borrows` is always permitted.
+- Loaning a pointer to its parent is restricted to the target of the loan's
+  forest parent, and the two targets must differ. Giving can move a non-leaf
+  and its whole support subtree.
+- Initial conflict-check analysis: under H2, H3, H5, and the leaf rule, the
+  conflict check appears unable to fail for root loans, dereference, reborrow,
+  take, or copy. Shared targets cannot overlap mutable targets, and for a
+  mutable-reachability path an existing overlapping loan is forced to be an
+  ancestor of the leaf parent. `give` still needs a separate argument because
+  it inserts into another node's forest and can move a subtree.
