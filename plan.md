@@ -18,8 +18,6 @@ Repository layout:
   continuation soundness theorem; see `docs/clone-drop.md`.
 
 ## Continuation calculus
-- [open] Generalize jump operands beyond distinct leaves using an explicit
-  ancestry condition; see `docs/continuations.md`.
 - [open] Decide which target-node leaf and mutably-clear guards a future
   payload/shape checker can discharge; remote forest state is not visible to
   the local loan checker, so they currently remain guarded stuck transitions;

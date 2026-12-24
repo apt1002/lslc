@@ -324,3 +324,21 @@
   creates newly shared nodes, and its flag requirement makes all of them K.
   Clone now has no failed recursive precondition; atomic target-node guards
   and missing dispatch cases remain safe stuck transitions before mutation.
+
+### Mutable-only jumps and constant-space in-place update
+
+- Restricted `jump c a` to two distinct leaf `mutates` roots. A jump no
+  longer derives loans or clones non-`mutates` operands; the programmer must
+  clone or otherwise make a shared value uniquely owned before passing it to
+  a jump. By H2 the two mutable ownership trees are disjoint, so the former
+  disjoint-operand open issue and the deferred overlapping-operand item are
+  resolved.
+- Simplified the static jump rule, machine transition, and soundness proof
+  accordingly. Dispatch still reads payload symbols before any destructive
+  step, and consumption of both mutable nodes preserves H1–H5.
+- Reworked the in-place mutation witness to discard each intermediate
+  mutable loan immediately after deriving the next pointer. Discarding a
+  non-leaf loan splices its child onto the owned root `r`, so at most two
+  loan edges exist transiently and only one leaf loan persists at a command
+  boundary. This gives O(1) live pointer space and removes the need for a
+  saved parent stack, unlike a pure functional update.

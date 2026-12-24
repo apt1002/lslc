@@ -59,8 +59,8 @@ Execution takes place in the heap model.
 - A **closure** is a node used as the target of a jump. Being a closure is a
   role, not a separate node kind.
 - A **message** is a node used as the argument tuple of a jump.
-- A **jump** consumes or clones a closure and a message, installs their slot
-  trees as the new local forest of m, and changes m's control state.
+- A **jump** consumes a mutable closure and a mutable message, installs their
+  slot trees as the new local forest of m, and changes m's control state.
 
 The active mutator does not need a declared symbol shape. Its local forest is
 the changing set of pointers held by the current frame. Stored nodes have
@@ -306,35 +306,27 @@ atomic with respect to other mutators.
 
 ### Jumps
 
-`jump c a` requires c and a to be distinct leaf bindings of Fₘ, naming a
-closure node and a tagged message node. Nested or overlapping operands are
-deferred from the first version.
+`jump c a` requires c and a to be distinct leaf `mutates` roots of Fₘ, naming
+a closure node and a tagged message node. By H2 their mutable ownership trees
+are disjoint. A shared value must therefore be cloned, or otherwise made
+uniquely owned, by the programmer before it can be passed to a jump.
 
-The machine first reads the two payload symbols through the leaf bindings,
-making and immediately discarding a `borrows` loan if the binding is not
-already a loan. Dispatch selects the case and has no net heap effect. If no
-case exists, execution enters a stuck state with no heap change. Otherwise,
-for each operand:
+The machine first reads the two payload symbols, temporarily borrowing each
+leaf `mutates` root as a `borrows` loan and immediately discarding that loan.
+Dispatch selects the case and has no net heap effect. If no case exists,
+execution enters a stuck state with no heap change. Otherwise it consumes
+each operand: obtain mutable access, take all its root slot trees into Fₘ,
+discard the access loan, and free the empty node. Consumption moves the
+closure's capture slot trees and the message's argument slot trees into Fₘ
+and carries their logical slot names with them.
 
-1. If its binding is a leaf `mutates` root, consume the node: obtain mutable
-   access, take all its root slot trees into Fₘ, discard the access loan, and
-   free the empty node.
-2. For every other leaf mode, the binding must carry the cloneability flag.
-   Use it directly when it is already a leaf `borrows` loan; otherwise derive
-   a leaf `borrows` child, by a `borrows` root loan from a `shares` root or
-   by a `borrows` reborrow from a loan. The derived binding inherits the
-   cloneability flag. Clone the node through the heap library, and consume
-   the clone. The original binding and node remain for cleanup.
-
-Consumption moves the closure's capture slot trees and the message's argument
-slot trees into Fₘ and carries their logical slot names with them. The jump
-then disposes of all bindings from the pre-jump context by the library
-procedure for disposing a root tree: discard loans, recursively drop
-`mutates` trees, and discard `shares` roots, dropping a tree if a final share
-becomes `mutates`. This cleanup order always uses only leaf pointers. Finally
-m receives the selected command and the new context, which is the disjoint
-union of the selected case's closure shape and message shape, with names
-`self.s` and `arg.s`.
+The jump then disposes of all remaining bindings from the pre-jump context by
+the library procedure for disposing a root tree: discard loans, recursively
+drop `mutates` trees, and discard `shares` roots, dropping a tree if a final
+share becomes `mutates`. This cleanup order always uses only leaf pointers.
+Finally m receives the selected command and the new context, which is the
+disjoint union of the selected case's closure shape and message shape, with
+names `self.s` and `arg.s`.
 
 ### No ordinary functions
 
@@ -447,13 +439,10 @@ The judgement is syntax-directed. Its rules are:
   `let x = clone y` requires a leaf `borrows` loan flagged cloneable,
   adds a fresh flagged `x : mutates` root, and leaves y unchanged. Its
   recursive precondition is the cloneability of y's target.
-- **Jump.** `jump c a` requires c and a to be distinct leaves of Δ. Every
-  leaf binding can supply an operand. A `mutates` root is consumed directly
-  without a flag test. Every other leaf binding must be flagged: a `borrows`
-  leaf is cloned directly, while a `shares` root or a `borrows+mutates` or
-  `borrows+shares` loan yields a flagged leaf `borrows` child by a root loan
-  or reborrow and that child is cloned. The original non-`mutates` bindings
-  are disposed during cleanup. Jump is terminal, so it has no resulting Δ.
+- **Jump.** `jump c a` requires c and a to be distinct leaf `mutates` roots
+  of Δ. Both operands are consumed directly; no cloneability flag is tested.
+  A shared value must be cloned or otherwise made uniquely owned before the
+  jump. Jump is terminal, so it has no resulting Δ.
 - **Sequencing.** After each statement's Δ update, the remaining command is
   checked. No affine binding is duplicated, and a terminal jump accepts any
   remaining bindings because the cleanup sequence can dispose of them all.
@@ -525,15 +514,15 @@ a cloneable node, so the new root satisfies K. `clone` requires a flagged
 source, so K(v) holds; item 5 of the Clone Correspondence Lemma gives K for
 the fresh copy. `fix` keeps its required flag, `share` has an already flagged
 `borrows+shares` source, and the rc = 1 outcome of discarding a `shares` root
-keeps the flag on the resulting `mutates` root. At a jump, a non-`mutates`
-operand is required to be flagged, and a derived `borrows` child has the
-same target. New bindings from the consumed closure or message shape are
-flagged by induction over slot declaration order when a promised slot or an
-already flagged parent slot supplies K; the promised case uses I2 and the
-parent case uses the propagation lemma on the H3 support path to the slot
-target. Discarding a loan preserves its children's targets and flags, and
-`drop` removes a leaf root. Thus every flagged binding at the next boundary
-targets a cloneable node.
+keeps the flag on the resulting `mutates` root. A jump consumes only
+`mutates` roots and introduces no cloneability assertion of its own. New
+bindings from the consumed closure or message shape are flagged by induction
+over slot declaration order when a promised slot or an already flagged parent
+slot supplies K; the promised case uses I2 and the parent case uses the
+propagation lemma on the H3 support path to the slot target. Discarding a
+loan preserves its children's targets and flags, and `drop` removes a leaf
+root. Thus every flagged binding at the next boundary targets a cloneable
+node.
 
 For an atomic statement, the static rule checks exactly the source-side
 preconditions in the mutator's forest Fₘ. Mode, parent, leaf, and
@@ -571,13 +560,13 @@ precisely the fresh flagged `mutates` binding produced at run time.
 
 At a jump, dispatch observes the two payload symbols before any destructive
 step. If no case exists, the heap is unchanged and the state is stuck. If a
-case exists, the two operands are distinct leaves, so their consume or
-clone-and-consume sequences are independent. Direct consumption and clone
-preserve H1–H5 by the heap proofs and the clone lemma; a non-`mutates`
-operand is flagged, so its clone precondition holds. Consuming a node moves
-its complete slot trees into Fₘ with their labels, parents, and logical slot
-names intact, so the shape invariant gives the capture and message shapes
-and the promised-slot cloneability needed for the new context's flags.
+case exists, the two operands are distinct leaf `mutates` roots, so H2 makes
+their mutable ownership trees disjoint and their consumption sequences
+independent. Direct consumption preserves H1–H5 by the heap proofs; no
+cloning occurs in the jump itself. Consuming a node moves its complete slot
+trees into Fₘ with their labels, parents, and logical slot names intact, so
+the shape invariant gives the capture and message shapes and the
+promised-slot cloneability needed for the new context's flags.
 Cleanup then disposes every binding from the pre-jump context using valid
 leaf-first discard and drop sequences; the new slot trees are fresh edges and
 are not part of that old set. Disposing a sole final `shares` root drops the
@@ -633,36 +622,36 @@ following fragment before the continuation command's final jump:
 
     let p₀ = borrow borrows+mutates of r;
     let p₁ = deref p₀ at left as borrows+mutates;
+    discard p₀;
     let p₂ = deref p₁ at right as borrows+mutates;
+    discard p₁;
     let p₃ = deref p₂ at left as borrows+mutates;
+    discard p₂;
     …                                      // continue to the leaf
+    let pₖ = deref pₖ₋₁ at … as borrows+mutates;
+    discard pₖ₋₁;
     let n = read pₖ;
     write pₖ := n + 1;
     discard pₖ;
-    discard pₖ₋₁;
-    …
-    discard p₀;
 
-The loan pointers `p₀, …, pₖ` form a parent-to-child chain in Fₘ:
+Each intermediate `discard pᵢ` discards a non-leaf loan, so its child
+`pᵢ₊₁` is spliced onto `r`. After that discard, Fₘ contains only `r` and
+the single leaf loan `pᵢ₊₁`; while deriving a successor from the current
+leaf, there are at most two loan edges in Fₘ. Each dereference uses the
+current leaf `borrows+mutates` pointer and a selected target slot that is a
+leaf `mutates` pointer. When `pₖ` is reached it is a leaf, so `read` and
+`write` are permitted. No node is cloned or freed, and the subtrees not on
+the path are never traversed; they remain owned by their original nodes.
+The payload update occurs in the existing `%Leaf` node.
 
-    r : mutates
-      → p₀ : borrows+mutates
-      → …
-      → pₖ : borrows+mutates
-
-Each dereference is permitted because its parent is a leaf at that moment and
-the selected target slot is a leaf `mutates` pointer. When `pₖ` is reached it
-is a leaf, so `read` and `write` are permitted. No node is cloned or freed.
-The subtrees not on the path are never traversed and remain owned by their
-original nodes. The payload update occurs in the existing `%Leaf` node.
-
-When the command unwinds, discarding the loan pointers from `pₖ` back to
-`p₀` restores `r` as a leaf. The loan checker accepts the fragment: its
-context has a `mutates` root and a chain of `borrows+mutates` children, each
-successive dereference uses a leaf, and the final read and write use the leaf
-`pₖ`.
-The sequence uses O(k) pointer operations for a path of length k, independent
-of the total size of the untouched subtrees.
+Discarding the final `pₖ` restores `r` as a leaf. The loan checker accepts
+the fragment: its context has a `mutates` root and at most one leaf
+`borrows+mutates` child, each dereference uses a leaf, each intermediate
+`discard` is permitted on a non-leaf loan and splices its child, and the
+final read and write use the leaf `pₖ`. The sequence uses O(k) pointer
+operations and O(1) live loan pointers, with no saved stack of parent
+pointers. This is in contrast to a pure functional update, which must retain
+the path in order to rebuild the tree.
 
 This is the intended shnam pattern: unique ownership of the root permits
 temporary mutable loans down a path, while the rest of the potentially very
@@ -686,9 +675,6 @@ unchanged.
 
 ## Open issues
 
-- Decide whether the disjoint-operand restriction on jumps should remain in
-  later versions or be generalized to nested or overlapping operands with an
-  explicit ancestry condition.
 - Decide which target-node leaf and mutably-clear guards should be discharged
   by a payload/shape checker. Remote forest state is not visible to the local
   loan checker, so these remain guarded stuck transitions for now.
@@ -703,7 +689,6 @@ The following are deliberately outside the first version:
 
 - capturing a bare loan whose persistent support stays outside the closure;
 - invoking a shared continuation without cloning it;
-- overlapping or nested continuation and message operands;
 - `pivot`, coroutines, generators, and multiple mutators;
 - payload types and the distinction between code symbols and constructors;
 - exceptions, general ground values, and higher-level data types.
