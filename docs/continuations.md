@@ -1,9 +1,9 @@
 # Continuation Calculus
 
 Status: working draft. The static language, dynamic machine, loan-checker
-theorem, and mutation witness are in place. The theorem depends on the clone
-correspondence lemma in [`clone-drop.md`](clone-drop.md), which remains to be
-completed.
+theorem, and mutation witness are in place. The theorem depends on the Clone
+Correspondence Lemma in [`clone-drop.md`](clone-drop.md), whose proof remains
+to be completed.
 
 This document defines the continuation calculus, the intermediate level of
 LSLC between the heap model and the lambda calculus. The overall goals are
@@ -396,8 +396,8 @@ affected heap operation.
 
 We prove the following theorem by induction over execution.
 
-**Theorem (Loan-checker soundness).** Assume the clone correspondence lemma of
-[`clone-drop.md`](clone-drop.md). Let Π be a well-moded program. Start
+**Theorem (Loan-checker soundness).** Assume the Clone Correspondence Lemma
+of [`clone-drop.md`](clone-drop.md). Let Π be a well-moded program. Start
 execution in a command boundary whose heap satisfies H1–H5 and shape
 correspondence, and whose binding context Δ maps bijectively to Eₘ preserving
 modes and parents. Then at every later command boundary H1–H5, shape
@@ -428,7 +428,7 @@ bindings and adds the new `mutates` root. The library `drop` is a finite
 composition of valid primitives and removes exactly the tree named by its
 leaf `mutates` binding.
 
-The clone algorithm relies on the clone correspondence lemma in
+The clone algorithm relies on the Clone Correspondence Lemma in
 [`clone-drop.md`](clone-drop.md): a successful clone returns a fresh node with
 the source payload, slots, modes, and parents, leaves the source unchanged,
 and all its intermediate steps preserve H1–H5. Given that lemma, the static
@@ -452,9 +452,10 @@ If a composite instruction fails a runtime check partway through, every
 completed preceding primitive satisfied its preconditions and preserved
 H1–H5 by the same arguments. The machine stops with a valid heap. ∎
 
-The proof is conditional on the clone correspondence lemma currently listed
-as outstanding in [`clone-drop.md`](clone-drop.md). All other heap operations
-used above already have preservation proofs in [`heap.md`](heap.md).
+The proof is conditional on the Clone Correspondence Lemma stated in
+[`clone-drop.md`](clone-drop.md), whose proof is still outstanding. All other
+heap operations used above already have preservation proofs in
+[`heap.md`](heap.md).
 
 The theorem is a safety and heap-preservation result. It does not promise
 that execution can always continue: missing dispatch cases and failed local
@@ -538,7 +539,7 @@ theorem above.
 
 The statement rules above have direct heap realizations, and the soundness
 proof reduces every completed step to a proved heap primitive. The remaining
-dependency is the clone correspondence lemma in
+dependency is the proof of the Clone Correspondence Lemma in
 [`clone-drop.md`](clone-drop.md): successful cloning must preserve payload,
 shape, and support correspondence while leaving the source unchanged.
 
@@ -552,8 +553,8 @@ shape, and support correspondence while leaving the source unchanged.
   runtime checks.
 - Decide how ground data and payload types should be presented at this level;
   they are used only as an illustrative extension in the witness.
-- Complete the clone correspondence lemma in [`clone-drop.md`](clone-drop.md),
-  on which the soundness theorem depends.
+- Complete the proof of the Clone Correspondence Lemma in
+  [`clone-drop.md`](clone-drop.md), on which the soundness theorem depends.
 
 ## Deferred features
 

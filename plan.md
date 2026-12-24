@@ -12,10 +12,9 @@ Repository layout:
   array slices; see `docs/heap.md`.
 
 ## Heap library
-- [open] Complete the recursive clone target correspondence and proof, and
-  formalise its construction from heap primitives; this is the remaining
-  dependency of the continuation soundness theorem; see
-  `docs/clone-drop.md`.
+- [open] Prove the Clone Correspondence Lemma and formalise the recursive
+  clone construction from heap primitives; this is the remaining dependency
+  of the continuation soundness theorem; see `docs/clone-drop.md`.
 
 ## Continuation calculus
 - [open] Generalize jump operands beyond distinct leaves and decide which

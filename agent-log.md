@@ -284,3 +284,9 @@
   O(k) pointer operations without cloning or traversing untouched subtrees.
 - Fixed terminology (`loan` rather than noun `borrow`, `leaf`/`ancestor`) and
   wrapped the new prose to 80 columns.
+- Added the explicit Clone Correspondence Lemma to `docs/clone-drop.md`
+  between the clone precondition and construction sections. It defines the
+  mutable copy region `R(v)`, the source-to-copy node and edge maps, and the
+  required preservation of H1–H5 and H3 support.
+- Updated continuation, plan, and issue references to name the stated lemma
+  and distinguish its statement from its still-outstanding proof.
