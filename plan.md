@@ -7,7 +7,6 @@ Repository layout:
 - `docs/lambda-calculus.md` is for the lambda calculus.
 
 ## Heap model
-- [in progress] Finish the operational definitions and formal proofs for the heap invariants in `docs/heap.md`.
 - [open] Refine overlap and ownership to ranges or places inside nodes for array slices; see `docs/heap.md`.
 
 ## Continuation calculus

@@ -124,3 +124,29 @@
   H3 support paths, H5 conflict ordering, and the mutable/shared partition are
   all preserved. Pivot creates no new overlap among pre-existing targets; its
   only new target is m in Fᵤ, and no pre-existing Fᵤ target can overlap m.
+
+### Leaf-support lemma and systematic preservation proofs
+
+- Replaced the "Proof status" section in `docs/heap.md` with "Local axioms
+  and preservation proofs", organized as an induction over atomic steps:
+  graph-preserving, node creation/removal, loan insertion, relabelling/removal,
+  whole-tree moves, and pivot. Dropping a node is handled as a composite
+  sequence of primitive steps.
+- Recorded the leaf-support lemma as an auxiliary operational invariant:
+  if a mutator has a leaf `borrows+mutates` pointer to u (or is u itself via
+  its implicit pointer), and f is a leaf persistent edge of Fᵤ, then no loan
+  edge has a supporting persistent path containing f.
+- The lemma is not a consequence of H1–H5 alone; it follows by induction over
+  operations. It is needed when `fix` relabels a leaf `mutates` root or when
+  discarding a `shares` root removes or relabels it, because existing loan
+  support paths may otherwise pass through that persistent edge.
+- Reorganized the H1–H5 arguments as preservation proofs covering every
+  operation group, preserving the existing detailed acyclicity, `give`,
+  `take`, and `pivot` arguments. Added the leaf-support argument for the
+  discard-sole-`shares` relabelling case in H5.
+- Updated `docs/heap.md` status wording and removed the completed heap-proof
+  item from `plan.md`; only the array-slice place refinement remains open.
+- Moved the `Node classes` material out from between H4 and H5, restoring the
+  uninterrupted H1–H5 sequence, and placed Lemma 1 and the loan-class
+  consequences at the start of the proofs section before the leaf-support
+  lemma.
