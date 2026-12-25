@@ -396,3 +396,25 @@
 - Revised the lambda-calculus draft from two-operand mutable-only calls to
   invocation frames with retained selector slots. The exact return-frame
   lowering for owned, shared, and borrowed continuations remains open.
+
+### Dual dispatch tables for direct and indirect jumps
+
+- Distinguished two jump orientations. In direct dispatch the consumed frame
+  supplies the code symbol and the retained operand supplies the message
+  symbol; this covers `match`, returns, and statically known calls. In
+  indirect dispatch the retained operand supplies the code symbol and the
+  consumed frame supplies the message symbol; this covers closures and
+  interface calls with dynamic code selection.
+- Added `indirect_jump x at s`. Both jump forms consume the same leaf
+  `mutates` root and perform the identical pivot, old-frame disposal, and
+  retained-slot transition. `jump` looks up the direct table at `(τ, σ)` and
+  `indirect_jump` looks up the indirect table at `(σ, τ)`, where τ is the
+  consumed frame symbol and σ is the retained operand symbol.
+- Kept separate direct and indirect case tables grouped by code symbol. A
+  direct case `(κ, μ)` is checked under `shape(κ)`; an indirect case
+  `(κ, μ)` is checked under `shape(μ)`. In both orientations the selected
+  command is checked under the consumed frame's shape, so the loan checker,
+  pivot, and soundness proof otherwise remain unchanged.
+- Retained code nodes are ordinary frame slots. Indirect dispatch does not
+  unpack or clone their captures; the selected case reaches them through
+  ordinary dereferences of `self.s`.
