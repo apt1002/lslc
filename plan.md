@@ -17,13 +17,19 @@ Repository layout:
   heap primitives; see `docs/clone-drop.md`.
 
 ## Continuation calculus
+- [done] Define jumps by pivoting into the consumed frame, disposing the old
+  active frame, and selecting a case from the frame symbol and a retained
+  operand slot; see `docs/continuations.md`.
 - [open] Decide which target-node leaf and mutably-clear guards a future
   payload/shape checker can discharge; remote forest state is not visible to
   the local loan checker, so they currently remain guarded stuck transitions;
   see `docs/continuations.md`.
+- [open] Settle the lowering of ordinary calls and returns to invocation
+  frames, especially recovering a continuation's captures when it is shared
+  or borrowed; see `docs/lambda-calculus.md`.
 - [todo] Extend the witness's illustrative ground payloads into a settled
   presentation of payload data and types.
-- [todo] Add deferred control features such as shared invocation, `pivot`,
+- [todo] Add deferred control features such as user-level frame switching,
   coroutines, and generators.
 
 ## Lambda calculus

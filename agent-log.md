@@ -369,3 +369,30 @@
   questions.
 - Updated `plan.md` to record the completed heap library proof and the new
   lambda-calculus work items.
+
+### Frame-entry jumps and retained selector slots
+
+- Rejected copying a non-`mutates` jump operand. Cloning both breaks place
+  identity and makes mutation through a borrowed discriminant useless.
+- Replaced two-root jumps by frame-entry jumps `jump x at s`. The leaf
+  `mutates` root x points to a frame node X. The jump pivots into X, making X
+  the active mutator, and the retained operand is the target of X's slot s.
+- The retained operand's mode and parent are exactly the declarations for
+  slot s in X's symbol shape. If slot s is a loan, its support is therefore
+  another slot of the same frame; no support-path witness or rebasing is
+  needed, and the target node keeps its identity.
+- The old active frame becomes a temporary child of X after the pivot. The
+  jump takes and disposes all its remaining root trees, then frees the empty
+  old frame. At case entry X's outgoing edges are again precisely its original
+  shape slots, and Δ is exactly the slot forest of the frame symbol.
+- Cases are selected by the frame symbol and the selector slot target's
+  symbol. Dispatch observes these immutable payload symbols before changing
+  the heap, so a missing selector slot or missing case is an unchanged stuck
+  state. Symbol observation is treated as shape-metadata inspection, not a
+  heap read of storage.
+- Updated the witness with a `%Descend` frame whose selector slot is the
+  current `borrows+mutates` tree pointer. Dispatch and in-place mutation use
+  that same pointer without cloning the tree.
+- Revised the lambda-calculus draft from two-operand mutable-only calls to
+  invocation frames with retained selector slots. The exact return-frame
+  lowering for owned, shared, and borrowed continuations remains open.

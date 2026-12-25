@@ -29,12 +29,14 @@ to jumps to an explicit return continuation.
    remains outside the closure is deferred.
 3. **Closures are heap nodes.** A lambda site determines a code symbol and a
    closure shape. Its explicit captures are the slots of that shape.
-4. **Messages are heap nodes.** A call constructs a tagged message node whose
-   slots contain the return continuation and the arguments.
-5. **Calls and returns consume unique closures.** As in the continuation
-   calculus, a jump consumes two distinct leaf `mutates` roots. A shared
-   closure or message must be cloned or otherwise made uniquely owned before
-   it can be used.
+4. **Invocation frames are heap nodes.** A call or return constructs a frame
+   whose slots contain the continuation context, arguments or result, and its
+   retained operand.
+5. **Calls retain identities without cloning.** As in the continuation
+   calculus, a jump consumes a leaf `mutates` pointer to a frame by pivoting
+   into it. One slot of that frame is the retained operand; its target keeps
+   its original identity and may have any mode. A shared closure, receiver,
+   or invocation context is therefore used without cloning it.
 6. **The compiler generates control continuations, not user-visible
    functions.** Return continuations and intermediate evaluation
    continuations are compiler-generated closure nodes with explicit shapes.
@@ -55,9 +57,9 @@ The first two modes are persistent and have no parent. The final three are
 loans whose parent is the binding `x`. A binder is written `x : μ`.
 
 Within a capture list or a parameter list, a loan's parent must be an earlier
-binder in the same list. This gives every closure and message shape an
-acyclic parent forest that can be checked directly. A local binding's parent
-may be any earlier binding in scope.
+binder in the same list. This gives every closure and invocation-frame shape
+an acyclic parent forest that can be checked directly. A local
+binding's parent may be any earlier binding in scope.
 
 A **binding context** maps local names to modes and parents. It is the source
 analogue of the continuation calculus context Δ. A loan binding contributes a
@@ -109,8 +111,8 @@ The notation `fn [...] (...) : μ` is the lambda abstraction of the surface
 language. Its return-mode annotation `μ` is the mode of the value passed to
 the return continuation. Its capture list is an explicit list of free
 variables of the body, together with the modes and parents they have inside
-the closure. Parameters are the slots of the call message received by the
-function body.
+the closure. Parameters are slots of the call frame received by the function
+body.
 
 A lambda expression evaluates by moving the selected capture trees from the
 current context into a fresh closure node. The captures must be a disjoint
@@ -126,8 +128,9 @@ The expression forms have the following intended roles:
 - A constructor expression allocates a fresh constructor node and moves the
   argument trees into its slots.
 - A lambda expression allocates a fresh closure node with its captures.
-- An application consumes a mutable closure and evaluates its argument
-  expressions into a fresh call-message node.
+- An application evaluates its arguments, constructs a call frame containing
+  the return continuation, arguments, and a retained selector slot for the
+  callee, then jumps into that frame.
 - `match` selects a constructor case and exposes its slot trees to the selected
   branch.
 - `clone` produces a fresh mutable copy when its source mode permits cloning.
@@ -145,9 +148,9 @@ it produces one new binding or a ground result.
 
 Every lambda expression has a distinct **function symbol**, even if several
 source lambdas have the same text. Its closure shape is determined by the
-capture list, and its call-message shape is determined by the parameter list
-plus the compiler-supplied return continuation. The function symbol is static
-metadata; the closure node carries it as its payload.
+capture list. Each call site has a call-frame shape determined by the
+parameter list and the compiler-supplied return continuation. The function
+symbol is static metadata; the closure node carries it as its payload.
 
 A capture shape is **cloneable** when it contains no `borrows+mutates` slot,
 every `mutates` slot is explicitly marked cloneable or has an expression
@@ -163,11 +166,12 @@ continuation calculus.
 
 - A **closure value** is a node whose payload is a function symbol and whose
   slot forest has the capture shape.
-- A **message value** is a node carrying a compiler-generated call or return
-  message symbol. A call message contains the return continuation and the
-  arguments. A return message contains the result. Each distinct message
-  shape receives its own symbol so that continuation symbol shape
-  declarations remain unambiguous.
+- An **invocation frame** is a node carrying a compiler-generated call or
+  return symbol. A call frame contains the return continuation, the arguments,
+  and a selector slot for the retained callee or receiver. A return frame
+  contains the result and the continuation context. Each distinct frame shape
+  receives its own symbol so that continuation shape declarations remain
+  unambiguous.
 - A **constructor value** is a node whose payload is a constructor symbol and
   whose slots are its fields.
 - A **ground computation** is deferred; the first version has no scalar
@@ -182,38 +186,42 @@ active mutator as a first-class value.
 
 Evaluation is call-by-value and left-to-right. For an application
 `f(e₁, ..., eₙ)`, evaluate the arguments in order while preserving the
-bindings needed for the call, construct the call message, then jump. The
-compiler makes the extent of every temporary value explicit through generated
-continuations, so no temporary binding is silently duplicated.
+bindings needed for the call, construct the call frame, then jump into it.
+The compiler makes the extent of every temporary value explicit through
+generated continuations, so no temporary binding is silently duplicated.
 
 ### Calls and returns
 
 At a call of a function with parameters `(x₁: μ₁; ...; xₙ: μₙ)` and
-return mode `ρ`, the compiler gives that lambda site a call-message symbol
-and produces a shape equivalent to
+return mode `ρ`, the compiler gives that call site an invocation-frame
+symbol and produces a shape equivalent to
 
-    %CALL_f {
+    %CALL_s {
         ret : mutates;
+        fun : μ_fun;
         x₁  : μ₁;
         ...
         xₙ  : μₙ;
     }
 
-where `f` is the lambda site's function symbol and `ret` is a
-compiler-generated return-continuation closure. A parameter's parent may name
-`ret` or an earlier parameter. The closure and the message must be distinct
-leaf `mutates` roots. The jump installs the closure's capture slots and the
-message's argument slots as the new local forest. The body may refer to
-captures and parameters with exactly the modes declared in the source.
+where `s` identifies the call site, `ret` is a compiler-generated
+return-continuation closure, and `fun` is the selector slot naming the
+retained callee or receiver. A parameter's parent may name `ret`, `fun`, or an
+earlier parameter. The jump consumes the invocation frame by pivoting into
+it; its slots become the new local forest, while the target of `fun` remains
+an ordinary binding with mode `μ_fun`. The body may refer to parameters and
+the retained callee with exactly the modes declared in the source. Calling a
+shared or borrowed callee does not clone it.
 
-On `return e`, the compiler constructs a return message with a slot for the
-result and jumps to the binding `ret`. The return-message symbol is chosen
-for the annotated result mode `ρ`, so its single slot has that mode. The
-return continuation's closure captures the values needed by the original
-continuation and restores them when the jump consumes `ret` and the return
-message. Thus a return continuation that holds a persistent data structure
-and a loan into it is simply a closure whose capture list contains both the
-persistent root and the supported loan.
+On `return e`, the compiler constructs a return frame containing the result
+and the return-continuation context, with a selector slot for the result or
+for the retained continuation. The selected return case must recover the
+captures of the original continuation while preserving the result's node
+identity and mode. If the continuation is uniquely owned, its slot trees can
+be unpacked and combined with the result before frame entry. If it is shared
+or borrowed, it can be retained as a frame slot and its captures reached
+through ordinary dereferences. The exact normal form for this lowering is
+still open.
 
 ## Compilation sketch
 
@@ -223,7 +231,7 @@ compiler-generated continuations have the following roles:
 
 - **Argument continuation:** after evaluating one argument, save the already
   evaluated arguments, evaluate the next, and finally construct the call
-  message.
+  frame.
 - **Return continuation:** stand for the continuation of a call. It captures
   the live source bindings at the call site with explicit modes and parents.
 - **Case continuation:** stand for the branches of a `match`, selecting the
@@ -234,15 +242,15 @@ The compilation is structured as follows:
 
 1. Resolve every source mode and parent to a slot of a continuation shape or
    to a binding in the current Δ.
-2. Give each lambda site a distinct code symbol, closure shape, and call
-   message shape; give each return mode or return site a matching return
-   message shape.
+2. Give each lambda site a distinct code symbol and closure shape; give each
+   call site a call-frame shape and each return site a return-frame shape.
 3. Compile expressions in evaluation order. Building a node or closure is a
    composite continuation step that moves whole trees into a fresh node and
    discards its temporary access loan.
-4. Compile calls and returns to `jump` instructions with distinct leaf
-   `mutates` operands. If a shared closure must be called, the source program
-   must explicitly clone it or otherwise make it uniquely owned first.
+4. Compile calls and returns by constructing an invocation frame whose
+   selector slot names the retained operand and executing `jump x at s`.
+   The retained operand may have any mode and is never cloned merely for
+   dispatch.
 5. Dispose of the remaining bindings in each command by the continuation
    calculus cleanup procedure before jumping to the next continuation.
 
@@ -250,16 +258,16 @@ The compilation is structured as follows:
 
 The source-mode checker must establish all of the following:
 
-1. Every mode and parent in a closure, message, or constructor shape agrees
-   with the declared shape and satisfies the heap parent rules.
+1. Every mode and parent in a closure, invocation-frame, or constructor shape
+   agrees with the declared shape and satisfies the heap parent rules.
 2. A loan capture is supported within the same closure by its declared parent
    tree. No loan outlives its supporting persistent root.
 3. Affine bindings are consumed at most once. Copying is permitted only for
    `borrows` and `borrows+shares`, and through the explicit `clone` or `share`
    operations where required.
-4. Every call supplies a uniquely owned closure and constructs a disjoint,
-   uniquely owned call message. Every return supplies a uniquely owned return
-   continuation and return message.
+4. Every call and return consumes a uniquely owned invocation frame and
+   identifies one of its slots as the retained operand. Retaining a shared or
+   borrowed operand does not require ownership of that operand.
 5. Every operation whose heap primitive requires a leaf, mutably-clear
    target, or cloneable value has that requirement checked at source level,
    except for target-node guards deliberately left to runtime.
@@ -291,3 +299,6 @@ preconditions have been checked.
   without disturbing the explicit mode and parent discipline?
 - Which cloneability annotations must be written at source level and which
   can be computed by the source checker?
+- What is the normal form for return frames when the continuation is uniquely
+  owned, shared, or borrowed, so that its captures and the returned value can
+  be combined without cloning either?
