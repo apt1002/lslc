@@ -599,3 +599,27 @@
 - Removed the unintended "frame entry" wording from `plan.md` and replaced
   "frame node" in `docs/continuations.md` with "stored node"; frames are a
   lambda-calculus concept, not part of the continuation calculus.
+
+### Shape realization and direct slot names
+
+- Removed the `self.` prefix from case and pivot slot bindings. Since mutator
+  slots are the only initial bindings of a case and new names are fresh, bare
+  slot names are sufficient and avoid implying an object that does not exist.
+- Defined shape realization: Δ realizes shape(τ), written Δ ⊨ τ, when a
+  chosen bijection π maps the slots of shape(τ) to names in Δ while
+  preserving declared modes and parent relations and mapping every cloneable
+  slot to a flagged binding. Write Δ ⊨_π τ when the mapping matters;
+  annotations are ignored.
+- Replaced the repeated bijection prose in the static pivot and jump rules
+  with this relation. The jump dispatches on the target of binding π(s), and
+  the selected case uses the identity realization with bindings named by the
+  slots. Updated the dynamic state, goals, soundness proof, witness, and
+  plan.
+
+### Cloneability scope
+
+- Agreed to retain the shape-level cloneable markers and I1–I3 binding-flag
+  machinery rather than trying to eliminate them. Cloneability is inductive
+  over payload structure and ultimately needs deeper type information from a
+  future type checker; the continuation calculus records only the shallow
+  assertions that the checker can supply.

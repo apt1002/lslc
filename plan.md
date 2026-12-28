@@ -22,6 +22,8 @@ Repository layout:
   reverse-binding cleanup; see `docs/continuations.md`.
 - [done] Unify root loans and reborrows into one `borrow` expression; see
   `docs/continuations.md`.
+- [done] Name slot bindings directly and define the shape-realization judgement
+  Δ ⊨ τ for pivot and jump; see `docs/continuations.md`.
 - [open] Settle the lowering of ordinary calls and returns to invocation
   frames, including dispatch on closures and interface callees, especially
   recovering a continuation's captures when it is shared or borrowed; see
