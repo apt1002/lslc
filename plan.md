@@ -26,8 +26,8 @@ Repository layout:
   Δ ⊨ τ for pivot and jump; see `docs/continuations.md`.
 - [done] Make the mutation witness traverse a run-time path list, with
   control-flow shapes; see `docs/continuations.md`.
-- [open] Settle the lowering of ordinary calls and returns to invocation
-  frames, including dispatch on closures and interface callees, especially
+- [open] Settle the lowering of ordinary method calls and returns to
+  invocation frames, including dispatch on receiver objects, especially
   recovering a continuation's captures when it is shared or borrowed; see
   `docs/lambda-calculus.md`.
 - [todo] Turn the witness's illustrative ground data into a settled
@@ -36,10 +36,10 @@ Repository layout:
   scheduling built on `pivot`; see `docs/continuations.md`.
 
 ## Lambda calculus
-- [open] Settle and formally specify the source syntax and mode-checking
-  judgements for the explicit-capture core; see `docs/lambda-calculus.md`.
-- [todo] Define source execution semantics and the compilation of calls,
-  returns, and generated continuations into the continuation calculus.
+- [open] Settle and formally specify the mode-checking judgements for the
+  object-and-method core; see `docs/lambda-calculus.md`.
+- [todo] Define source execution semantics and the compilation of method
+  calls, returns, and generated continuations into the continuation calculus.
 - [todo] Prove compilation correspondence and mode-checker soundness.
 
 ## Later

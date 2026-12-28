@@ -402,7 +402,7 @@ target symbols.
 No node is cloned, no node is replaced, and the retained operand's slot,
 mode, lender, and target identity are unchanged. In particular, mutations
 through the retained operand affect the original node. When the retained
-operand is a closure or receiver, its captures or fields are not unpacked
+operand is an object or callable value, its capture slots are not unpacked
 into Δ but remain slots of that node, reachable through ordinary dereferences
 of the annotated `s`. Because a jump never returns to the old command,
 returning behaviour is represented by an explicit continuation node among
@@ -751,17 +751,17 @@ the rest of the potentially very large tree remains in place.
   axioms.
 - Decide how ground data and data types should be presented at this level;
   they are used only as an illustrative extension in the witness.
-- Settle the lambda-calculus lowering of ordinary calls and returns through
+- Settle the lambda-calculus lowering of method calls and returns through
   node construction, explicit return-continuation slots, and jumps.
 
 ## Deferred features
 
 The following are deliberately outside the first version:
 
-- capturing a bare loan whose persistent support stays outside the closure;
+- capturing a bare loan whose persistent support stays outside the object;
   whole lending trees can be captured as node slots;
 - multiple simultaneous mutators, and coroutine/generator scheduling built on
   `pivot`;
 - ground data types and higher-level symbol generation for lambda-calculus
-  frames, closures, and constructors;
+  method frames and object values;
 - exceptions, general ground values, and higher-level data types.

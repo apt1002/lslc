@@ -680,3 +680,30 @@
 - Malformed paths get stuck at the explicit `%Branch` or `%Leaf` guess before
   changing the heap: descending through a leaf fails the `%Branch` guess, and
   stopping at a branch fails the `%Leaf` guess.
+
+### Object and method syntax
+
+- Replaced standalone lambda expressions and data constructors in
+  `docs/lambda-calculus.md` with object declarations containing capture slots
+  and multiple named methods. Object construction is `C(expr, ...)`; method
+  declarations have an explicit `self : mode` receiver; method calls are
+  receiver-first `expr.M(arg, ...)`.
+- Made method calls construct a persistent invocation frame whose symbol is
+  the method name. The frame slots are an implicit persistent `ret` pointer to
+  the return continuation, then `self` and the declared parameters. Frame
+  slots may borrow from `ret` or an earlier slot, so `self` can borrow from
+  `ret` while the continuation captures its supporting persistent tree; later
+  parameters can also borrow from `self` or earlier parameters.
+- Defined method dispatch as `jump M.self`, selecting `case M.self is C` for
+  object `C`'s implementation of `M`. Required declarations sharing a method
+  name to agree on one method-frame signature, since the continuation symbol
+  has one shape, and recorded missing method cases as runtime-stuck until a
+  future type checker.
+- Replaced constructor patterns with named-discriminant matching
+  `match expr as x { C -> ... }`. An arm preserves the discriminant's mode and
+  identity and accesses capture slots as `x.name`, matching `self.name` in
+  method bodies. Capture access is lowered as a borrow followed by a
+  dereference, without unpacking or cloning the object.
+- Carried the object model through dynamic values, evaluation order, call and
+  return lowering, compilation, mode-checking goals, and proof obligations,
+  and updated `plan.md` accordingly.
