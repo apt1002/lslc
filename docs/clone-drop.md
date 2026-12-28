@@ -21,30 +21,32 @@ dispose of the whole tree rooted at r:
 1. Discard every loan edge in the tree. A leaf loan is removed directly; a
    non-leaf loan is spliced onto its parent and removed. Repeating this leaves
    r as a leaf with no loan descendants.
-2. If r is labelled `mutates`, recursively `drop` the tree rooted at r as
-   described below.
-3. If r is labelled `shares`, discard r as a `shares` root. If the reference
-   count of its target was greater than one, r is simply removed. If the
-   reference count was one, r changes to a leaf `mutates` root; recursively
-   `drop` that tree.
+2. Recursively `drop` the tree rooted at r as described below.
 
-All steps use heap primitives in their permitted modes. In particular,
-discarding loans is allowed on non-leaf edges, and discarding a `shares` root
-requires a leaf. The target of a retained `shares` pointer is not recursively
-destroyed because another owner remains.
+Because step 1 leaves r as a leaf persistent root, the `drop` operation below
+handles `mutates` and `shares` roots uniformly.
 
-## Dropping a node
+## Dropping a persistent root
 
-Let p be a leaf `mutates` root of Fₘ pointing to a node v. The operation
-`drop(p)` destroys v and every tree uniquely owned through v:
+Let p be a leaf persistent root of Fₘ pointing to a node v. The operation
+`drop(p)` removes p and, if no other persistent owner of v remains, destroys v
+and every tree uniquely owned through v:
 
-1. Attach a leaf `borrows+mutates` loan q to v below p. Pointer p is
+1. If p is labelled `shares`, apply the heap operation for discarding a
+   `shares` pointer. If rc(v) > 1, p is removed and the operation ends. If
+   rc(v) = 1, p is relabelled `mutates` and the operation continues.
+2. Attach a leaf `borrows+mutates` loan q to v below p. Pointer p is
    suspended while q exists.
-2. While v has outgoing persistent roots, choose one root r of Fᵥ and use
+3. While v has outgoing persistent roots, choose one root r of Fᵥ and use
    whole-tree `take` through q to move the tree rooted at r into Fₘ. Dispose
    of that moved tree using the procedure above.
-3. When v has no outgoing roots, discard q. Pointer p is now a leaf again.
-4. Free v using p.
+4. When v has no outgoing roots, discard q. Pointer p is now a leaf again.
+5. Free v using p.
+
+All steps use heap primitives in their permitted modes. In particular,
+discarding a loan is allowed on a non-leaf edge, while the heap primitive that
+discards a `shares` root requires a leaf. The target of a retained `shares`
+pointer is not recursively destroyed because another owner remains.
 
 The `take` operation moves each tree without splitting it, so every loan in
 the tree still has its supporting persistent root when it arrives in Fₘ. The

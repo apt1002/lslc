@@ -418,3 +418,24 @@
 - Retained code nodes are ordinary frame slots. Indirect dispatch does not
   unpack or clone their captures; the selected case reaches them through
   ordinary dereferences of `self.s`.
+- Forbade a symbol from declaring both a direct and an indirect table. A
+  direct code symbol supplies a frame shape with a discriminant slot, while
+  an indirect code symbol labels a retained code node whose slots describe
+  captures or fields, so the two roles do not naturally share a shape. This
+  restriction also ensures that a symbol pair cannot occur in both tables.
+
+### Separate discarding loans from dropping persistent roots
+
+- Restricted the continuation command `discard` to loan bindings only. It
+  removes the loan and splices any loan descendants onto its parent, and never
+  applies to a `shares` binding.
+- Extended `drop` to any leaf persistent root, of mode `mutates` or `shares`.
+  Dropping a `mutates` root recursively destroys its target tree. Dropping a
+  `shares` root uses the heap primitive for releasing a share: if the target's
+  reference count exceeds one, only the root is removed; if it is one, the
+  root is relabelled `mutates` internally and the target tree is recursively
+  dropped. Either way the dropped binding is removed from Δ and no residual
+  `mutates` binding is exposed to the continuation.
+- Updated the static judgement and soundness proof accordingly. The former
+  reference-count branching in the `discard` rule is gone; it now occurs
+  entirely inside the composite `drop` operation.

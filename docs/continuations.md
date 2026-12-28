@@ -34,7 +34,8 @@ The static world exists before execution and does not change.
   maps a pair of symbols `(κ, μ)` to a command: κ is a code symbol and μ is
   a message symbol. A direct case and an indirect case use separate tables.
   The direct table is consulted when the consumed frame supplies κ; the
-  indirect table is consulted when the retained operand supplies κ.
+  indirect table is consulted when the retained operand supplies κ. A symbol
+  may declare at most one of the two tables.
 - A **command** is a finite sequence of instructions ending in a jump. It is
   built from node construction, heap primitive operations, and jumps.
 - A **binding context** records the names, modes, and parent names available
@@ -165,8 +166,9 @@ Code is attached to symbols by two case tables, written with distinct
 
 In both forms the declaration symbol is a **code symbol** and each `case`
 symbol is a **message symbol**. For a fixed table and code symbol, message
-symbols are distinct. The same pair may occur once in each table because the
-two tables are independent.
+symbols are distinct. A symbol may be the declaration symbol of at most one
+table, so it cannot have both direct and indirect cases; in particular, a
+symbol pair cannot occur in both tables.
 
 A direct case `(κ, μ)` is checked under `shape(κ)`. An indirect case
 `(κ, μ)` is checked under `shape(μ)`. Thus the selected case context is
@@ -343,8 +345,13 @@ that is atomic with respect to other mutators.
   `borrows` binding carrying the cloneability flag; K guarantees that every
   forest visited by the clone has no `borrows+mutates` edge, so every read-only
   dereference inside it is permitted and clone cannot fail partway through.
-  Drop requires a leaf `mutates` root and cannot fail structurally. Composite
-  instructions therefore do not begin unless all their preconditions hold.
+  Drop requires a leaf persistent root of mode `mutates` or `shares`. A
+  `mutates` root recursively destroys its target tree. A `shares` root is
+  removed when its target still has another persistent owner; when it is the
+  last owner, the heap primitive relabels the root `mutates` and the target is
+  recursively destroyed. In both cases the dropped binding is gone. Drop
+  cannot fail structurally, and composite instructions therefore do not begin
+  unless all their preconditions hold.
 
 ### Jumps
 
@@ -448,17 +455,18 @@ The central judgement is
     Δ ⊢ command
 
 meaning that the command is mode-correct when entered with the explicit
-binding forest Δ. A program is well-moded when every direct case `(κ, μ)` is
-checked under the slot forest of shape(κ), and every indirect case `(κ, μ)`
-is checked under the slot forest of shape(μ). In either orientation the shape
-is that of the consumed frame symbol τ: for each slot s of τ, `self.s` has the
-declared mode and parent. The retained operand's symbol does not itself
-contribute slots to Δ; the retained operand is one of the slots of τ. In this
-initial context a slot binding is flagged when the slot is a cloneable slot or
-its declared parent slot's binding is flagged; parents precede children in
-declaration order, so the rule is well founded. Flags are checker annotations
-and are not written in commands. A binding y is a root, leaf, or mutably clear
-in Δ by the definitions above. Newly introduced names must be fresh, and every
+binding forest Δ. A program is well-moded when no symbol declares both a
+direct and an indirect table, every direct case `(κ, μ)` is checked under the
+slot forest of shape(κ), and every indirect case `(κ, μ)` is checked under
+the slot forest of shape(μ). In either orientation the shape is that of the
+consumed frame symbol τ: for each slot s of τ, `self.s` has the declared mode
+and parent. The retained operand's symbol does not itself contribute slots
+to Δ; the retained operand is one of the slots of τ. In this initial context
+a slot binding is flagged when the slot is a cloneable slot or its declared
+parent slot's binding is flagged; parents precede children in declaration
+order, so the rule is well founded. Flags are checker annotations and are
+not written in commands. A binding y is a root, leaf, or mutably clear in Δ
+by the definitions above. Newly introduced names must be fresh, and every
 rule preserves forest structure and the flag rules below. Write flag(y) for
 the checker-computed cloneability annotation on binding y.
 
@@ -498,18 +506,20 @@ The judgement is syntax-directed. Its rules are:
   cloneable and changes it to a `shares` root; the flag stays true.
   `share y` requires a leaf `borrows+shares` loan and changes it to a
   `shares` root, removing its parent link; its flag is already true.
-- **Discard.** If y is any loan, `discard y` removes it and splices its
-  children onto its parent, whether or not y is a leaf; the children keep
-  their flags. If y is a leaf `shares` root, its runtime outcome depends on
-  the reference count: y is removed when rc > 1, and becomes a flagged
-  `mutates` root when rc = 1. The rule therefore requires the continuation
-  to check both with y removed and with y relabelled as a flagged `mutates`
-  root.
-- **Drop and clone.** `drop y` requires a leaf `mutates` root and removes y;
-  the heap-library drop performs the recursive disposal. No flag is needed.
-  `let x = clone y` requires a leaf `borrows` loan flagged cloneable,
-  adds a fresh flagged `x : mutates` root, and leaves y unchanged. Its
-  recursive precondition is the cloneability of y's target.
+- **Discard.** `discard y` requires y to be a loan of any loan mode. It removes
+  y and splices its children onto its parent, whether or not y is a leaf; the
+  children keep their flags. The rule has no resulting binding for y. It does
+  not apply to a `shares` pointer.
+- **Drop and clone.** `drop y` requires y to be a leaf persistent root, of
+  mode either `mutates` or `shares`, and removes y from Δ. If y is `mutates`,
+  the heap-library drop recursively destroys its target tree. If y is
+  `shares`, the target is destroyed only when y is its last persistent owner;
+  otherwise only y is removed. The reference-count outcome is internal to
+  drop and no resulting binding is introduced, so no flag is needed and the
+  continuation does not branch on `rc`. `let x = clone y` requires a leaf
+  `borrows` loan flagged cloneable, adds a fresh flagged `x : mutates` root,
+  and leaves y unchanged. Its recursive precondition is the cloneability of
+  y's target.
 - **Jumps.** Both `jump x at s` and `indirect_jump x at s` require x to be a
   leaf `mutates` root of Δ. The slot name s and the payload symbols
   determining the case are observed at run time; no cloneability flag is
@@ -559,13 +569,15 @@ path from u to tgt(f) when f is a loan. ∎
 **Invariant I1.** Only `fix` can make a previously mutable node shared.
 `share` upgrades a `borrows+shares` loan whose target is already shared by
 H3. Construction moves existing `shares` edges and clone duplicates them,
-but their targets were already shared. Discarding a `shares` pointer only
-removes shared status. For `fix y`, the rule requires flag(y), so I3 gives
-K(v) for the target v. Every node newly made shared is reachable from v by a
-persistent path, and K(v) says that all such nodes and their support forests
-satisfy K. Nodes reached through a `shares` edge were already shared, and
-the new shared node itself is reachable from v by the newly relabelled edge,
-so K(v) applies to it as well. Thus I1 is preserved.
+but their targets were already shared. Dropping a `shares` root either removes
+it while another persistent owner remains, or destroys the target when it is
+the last owner; neither outcome makes a previously mutable node shared. For
+`fix y`, the rule requires flag(y), so I3 gives K(v) for the target v. Every
+node newly made shared is reachable from v by a persistent path, and K(v) says
+that all such nodes and their support forests satisfy K. Nodes reached through
+a `shares` edge were already shared, and the new shared node itself is
+reachable from v by the newly relabelled edge, so K(v) applies to it as well.
+Thus I1 is preserved.
 
 **Invariant I2.** Construction requires a flagged binding for every cloneable
 `mutates` slot; I3 gives K for those targets, while every `shares` slot
@@ -593,17 +605,18 @@ targets a cloneable node, and every `shares` slot targets a shared node and
 satisfies K by I1, so the new root satisfies K. `clone` requires a
 flagged source, so K(v) holds; item 5 of the Clone Correspondence Lemma gives
 K for the fresh copy. `fix` keeps its required flag, `share` has an already
-flagged `borrows+shares` source, and the rc = 1 outcome of discarding a
-`shares` root keeps the flag on the resulting `mutates` root. A jump preserves
-the consumed frame node and its complete slot forest, so changes no target and
-introduces no cloneability assertion of its own. The new bindings are the slots
-of the frame shape, flagged by induction over slot declaration order when a
-cloneable slot or an already flagged parent slot supplies K; the cloneable-slot
-case uses I2 and the parent case uses the propagation lemma on the H3 support
-path to the slot target.
+flagged `borrows+shares` source, and `drop` removes its root binding without
+introducing a new one. When dropping a last `shares` owner, the internal
+relabelled `mutates` root is consumed immediately by recursive drop and is
+never exposed in Δ. A jump preserves the consumed frame node and its complete
+slot forest, so changes no target and introduces no cloneability assertion of
+its own. The new bindings are the slots of the frame shape, flagged by
+induction over slot declaration order when a cloneable slot or an already
+flagged parent slot supplies K; the cloneable-slot case uses I2 and the parent
+case uses the propagation lemma on the H3 support path to the slot target.
 Discarding a loan preserves its children's targets and flags, and `drop`
-removes a leaf root. Thus every flagged binding at the next boundary targets
-a cloneable node.
+removes a leaf persistent root. Thus every flagged binding at the next
+boundary targets a cloneable node.
 
 For an atomic statement, the static rule checks exactly the source-side
 preconditions in the mutator's forest Fₘ. Mode, parent, leaf, and
@@ -612,9 +625,9 @@ edges. Conditions on a target node's forest are guards checked immediately
 before the primitive; if a guard fails, no primitive runs and execution is
 stuck. Otherwise the heap preservation proof for that primitive applies, and
 the static update to Δ is exactly the update to the named edges. Reading and
-writing in the witness leave the graph unchanged. For `discard` on a leaf
-`shares` root, the two runtime outcomes are precisely the two contexts
-required by the static rule.
+writing in the witness leave the graph unchanged. The reference-count
+outcomes of `drop` on a `shares` root are internal to that composite step:
+both remove the binding from Δ and neither branches the continuation.
 
 Construction allocates a fresh node, attaches a mutable access loan, gives
 each selected source tree to the node, and discards the access loan. The
@@ -624,8 +637,9 @@ new node satisfies shape correspondence. The rule removes exactly those
 bindings and adds the new `mutates` root, with the flag established above.
 Every selected tree is moved whole, so hitting a precondition cannot fail
 partway through. The library `drop` is a finite composition of valid
-primitives from a leaf `mutates` binding and removes exactly its tree without
-an unchecked precondition.
+primitives from a leaf persistent binding and removes exactly that binding,
+destroying only its uniquely owned target tree without an unchecked
+precondition.
 
 The clone algorithm relies on the Clone Correspondence Lemma in
 [`clone-drop.md`](clone-drop.md): a successful clone returns a fresh node with
