@@ -439,3 +439,19 @@
 - Updated the static judgement and soundness proof accordingly. The former
   reference-count branching in the `discard` rule is gone; it now occurs
   entirely inside the composite `drop` operation.
+
+### Consolidate frame terminology into mutators
+
+- Replaced "frame", "active mutator", and "consumed frame/node" in the
+  continuation calculus with "mutator" and a local "target node X" at a jump.
+  A jump replaces the mutator by its target node, which becomes the new
+  mutator.
+- Defined stored nodes as complete non-mutator nodes whose payload symbol's
+  shape determines their outgoing edges. The mutator's shape is irrelevant
+  and does not determine its slots, which are its bindings.
+- Before a jump, the target node X is a stored node whose outgoing edges match
+  shape(τ). The pivot preserves those edges as the initial bindings of the new
+  mutator; subsequent instructions may add temporary bindings.
+- Renamed the example slot `frame` to `cont` and removed frame-specific
+  wording from the state, loan checker, soundness proof, witness, plan, and
+  deferred features.

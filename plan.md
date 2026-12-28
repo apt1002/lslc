@@ -17,8 +17,8 @@ Repository layout:
   heap primitives; see `docs/clone-drop.md`.
 
 ## Continuation calculus
-- [done] Define direct and indirect jumps by pivoting into the consumed frame,
-  disposing the old active frame, and selecting a case from the code and
+- [done] Define direct and indirect jumps by pivoting into the target node,
+  disposing the previous mutator, and selecting a case from the code and
   message symbols in the appropriate orientation; see `docs/continuations.md`.
 - [open] Decide which target-node leaf and mutably-clear guards a future
   payload/shape checker can discharge; remote forest state is not visible to
@@ -30,7 +30,7 @@ Repository layout:
   borrowed; see `docs/lambda-calculus.md`.
 - [todo] Extend the witness's illustrative ground payloads into a settled
   presentation of payload data and types.
-- [todo] Add deferred control features such as user-level frame switching,
+- [todo] Add deferred control features such as user-level mutator switching,
   coroutines, and generators.
 
 ## Lambda calculus
