@@ -489,3 +489,16 @@
   outgoing edges and rc 1, so the heap freeing rule removes it directly
   through the reversal edge.
 - Updated the checker goals and rules, soundness proof, and witness.
+
+### Add continuation calculus overview
+
+- Added an Overview before Ontology summarizing what the continuation
+  calculus inherits from the heap model, adds, omits, and guarantees through
+  static checking.
+- Moved the functions-and-calls scope note into the Overview so it is not
+  repeated later.
+- Removed the separate "No ordinary functions" section and the duplicate
+  functions-and-returns note under Deferred features. Preserved the useful
+  return-continuation detail in the Jumps section.
+- Shortened the soundness-theorem closing paragraph so it no longer repeats
+  the Overview's list of permitted stuck states.

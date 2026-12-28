@@ -15,9 +15,35 @@ including concepts such as **mutator**, **slot**, **loan**, **forest**, and
 **parent**. These terms are not redefined here; a reader who encounters an
 unfamiliar term should first look in [`heap.md`](heap.md).
 
-Jumps are primitive in this calculus. Ordinary functions, returns, and tail
-calls are not forms of this language; the lambda calculus will compile them
-using jumps to explicit return continuations.
+## Overview
+
+The continuation calculus is a layer on top of the heap model. It inherits:
+
+- the loan-safety theorems and their preservation proofs;
+- the recursive clone and drop algorithms; and
+- the property of being cloneable.
+
+It adds:
+
+- an execution model in which jumps are primitive and control flow is decided
+  by the meeting of two nodes;
+- symbols and shapes; and
+- a static/dynamic boundary and a loan checker that prevents a class of
+  runtime errors.
+
+It omits:
+
+- functions and calls: ordinary functions, returns, and tail calls are not
+  forms of this language; the lambda calculus will compile them using jumps to
+  explicit return continuations;
+- a type-checker.
+
+The checker's ambition is not complete safety or type-correctness. It
+statically prevents loan, mode, affine-ownership, parent-link, and
+cloneability errors, as well as failed heap-operation preconditions and
+partial execution of composite operations. Type errors, missing slots or
+dispatch cases, and failed target-node guards remain runtime concerns: they
+may make execution get stuck, although the heap invariants remain intact.
 
 ## Ontology
 
@@ -199,9 +225,9 @@ Here L is an explicit loan mode, s is a slot name, and x and y are local
 names. The last instruction is one of the two jump forms. The binding x names
 the target node; s names one of that node's slots, whose target supplies one
 of the two symbols. `jump` uses the direct case table and `indirect_jump` uses
-the indirect table. There are no expressions, function calls, conditionals,
-or recursion in the primitive syntax. Payload data access is added only for
-the witness below.
+the indirect table. There are no expressions, conditionals, or recursion in
+the primitive syntax. Payload data access is added only for the witness
+below.
 
 The `discard` and `drop` operations are explicit cleanup instructions, not
 implicit side effects of a jump. `discard` removes a loan, splicing any loan
@@ -396,15 +422,9 @@ the retained operand affect the original node. For `indirect_jump`, the
 retained operand is the code node; its captures are not unpacked into Δ but
 remain slots of that node, reachable through ordinary dereferences of
 `self.s`. After dispatch, the two jump forms have identical runtime behaviour.
-
-### No ordinary functions
-
-There is no call instruction and no implicit subroutine stack in this
-language. A jump replaces the mutator and never returns to the old command.
-Returning behaviour is represented by an explicit continuation node held in a
-slot of the target node before the jump, and hence among the initial bindings
-of the new mutator. The lambda calculus will provide the ordinary function
-syntax that compiles into this mechanism.
+Because a jump replaces the mutator and never returns to the old command,
+returning behaviour is represented by an explicit continuation node in a slot
+of X, and hence among the initial bindings of the new mutator.
 
 ## Loan checker
 
@@ -687,9 +707,8 @@ The proof uses the Clone Correspondence Lemma proved in
 [`clone-drop.md`](clone-drop.md). All other heap operations used above have
 their preservation proofs in [`heap.md`](heap.md).
 
-The theorem is a safety and heap-preservation result. It does not promise
-that execution can always continue: missing selector slots, missing dispatch
-cases, and failed local target guards are permitted stuck states.
+The theorem is a safety and heap-preservation result; it does not promise that
+execution can always continue.
 
 ## Witness: in-place update of a large tree
 
@@ -825,7 +844,3 @@ The following are deliberately outside the first version:
   used internally by jumps, and multiple mutators;
 - payload types and the distinction between code symbols and constructors;
 - exceptions, general ground values, and higher-level data types.
-
-Functions and returns are not on this list because they are not features of
-this language at all. The lambda calculus will compile its function syntax
-into explicit return continuations and jumps in this calculus.
