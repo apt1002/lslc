@@ -747,6 +747,11 @@
 - Restricted source method return modes to the persistent modes `mutates` and
   `shares`. Loans acquired during a call are call-local and must be discharged
   before the return jump.
+- Added an optional `[cloneable]` flag to source method return declarations.
+  Effective return cloneability (the flag or automatic `shares` cloneability)
+  is part of the method-signature identity, marks the `retval` slot and
+  `%Return_m` result slot, is enforced on `return`, and is exposed to callers
+  as the flag on the call result.
 - Lowered `return` by evaluating the result, cleaning up every other method
   binding so that `ret` is a leaf, and jumping on `ret` with a generated
   shape containing `ret` and `result`. The call-site case then borrows `ret`

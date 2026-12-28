@@ -39,6 +39,9 @@ Repository layout:
   scheduling built on `pivot`; see `docs/continuations.md`.
 
 ## Lambda calculus
+- [done] Add an optional `[cloneable]` return flag and propagate it through
+  method symbols, return continuations, and the source checker; see
+  `docs/lambda-calculus.md`.
 - [open] Settle and formally specify the mode-checking judgements for the
   object-and-method core, including left-to-right effect sequencing and slot
   swaps; see `docs/lambda-calculus.md`.
