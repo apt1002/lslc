@@ -269,8 +269,9 @@ The source-mode checker must establish all of the following:
    identifies one of its slots as the retained operand. Retaining a shared or
    borrowed operand does not require ownership of that operand.
 5. Every operation whose heap primitive requires a leaf, mutably-clear
-   target, or cloneable value has that requirement checked at source level,
-   except for target-node guards deliberately left to runtime.
+   target, or cloneable value has that requirement checked statically, using
+   known symbol shapes where target structure is needed. Only explicit symbol
+   guesses and jump dispatch remain runtime checks.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants, including I1–I3.
 

@@ -20,10 +20,6 @@ Repository layout:
 - [done] Define direct and indirect jumps by pivoting into the target node,
   disposing the previous mutator, and selecting a case from the code and
   message symbols in the appropriate orientation; see `docs/continuations.md`.
-- [open] Decide which target-node leaf and mutably-clear guards a future
-  payload/shape checker can discharge; remote forest state is not visible to
-  the local loan checker, so they currently remain guarded stuck transitions;
-  see `docs/continuations.md`.
 - [open] Settle the lowering of ordinary calls and returns to invocation
   frames, including indirect dispatch for closures and interface calls,
   especially recovering a continuation's captures when it is shared or

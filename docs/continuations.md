@@ -38,12 +38,14 @@ It omits:
   explicit return continuations;
 - a type-checker.
 
-The checker's ambition is not complete safety or type-correctness. It
-statically prevents loan, mode, affine-ownership, parent-link, and
-cloneability errors, as well as failed heap-operation preconditions and
-partial execution of composite operations. Type errors, missing slots or
-dispatch cases, and failed target-node guards remain runtime concerns: they
-may make execution get stuck, although the heap invariants remain intact.
+The checker's ambition is not full type safety. It statically prevents loan,
+mode, affine-ownership, parent-link, cloneability, and known-shape errors, as
+well as failed heap-operation preconditions and partial execution of composite
+operations. Unknown target symbols can be checked with explicit guesses. The
+only run-time failures left are wrong guesses and jumps that find no selector
+slot or dispatch case. Type errors are not ruled out statically, but they can
+only manifest through those two operations; either failure leaves the heap
+invariants intact.
 
 ## Ontology
 
@@ -67,9 +69,10 @@ The static world exists before execution and does not change.
   jump supplies κ. A symbol may declare at most one of the two tables.
 - A **command** is a finite sequence of instructions ending in a jump. It is
   built from node construction, heap primitive operations, and jumps.
-- A **binding context** records the names, modes, and parent names available
-  at a program point, together with checker-computed cloneability flags. It
-  is used by the loan checker and does not exist at run time.
+- A **binding context** records the names, modes, parent names, and optional
+  target-symbol annotations available at a program point, together with
+  checker-computed cloneability flags. It is used by the loan checker and does
+  not exist at run time.
 
 Symbols and shapes are static metadata. They are not heap nodes or pointers.
 
@@ -82,8 +85,8 @@ Execution takes place in the heap model.
   symbol, and its outgoing edges match that symbol's shape.
 - A **pointer** is an edge in the heap graph. Its mode is its edge label.
 - A **binding** is a local name for one edge of the mutator's forest,
-  carrying the mode, parent, and cloneability assertion supplied by the
-  static binding context.
+  carrying the mode, parent, optional symbol assertion, and cloneability
+  assertion supplied by the static binding context.
 - A **mutator** m is the heap node currently executing. It has a control
   state and an outgoing binding forest Fₘ. Its shape is irrelevant and does
   not determine its slots; its outgoing edges are its bindings.
@@ -95,6 +98,7 @@ Execution takes place in the heap model.
 | symbol τ | node payload τ |
 | shape(τ) | modes and parents of a node's edges |
 | slot name s | an edge in the node's support forest |
+| symbol annotation @ τ | target node's payload symbol |
 | program and command | current control state |
 | binding context Δ | named edges of the mutator's forest Fₘ |
 
@@ -218,16 +222,19 @@ The concrete command grammar is deliberately small:
     op ::= demote y
          | fix y
          | share y
+         | guess y is τ
          | discard y
          | drop y
 
-Here L is an explicit loan mode, s is a slot name, and x and y are local
-names. The last instruction is one of the two jump forms. The binding x names
-the target node; s names one of that node's slots, whose target supplies one
-of the two symbols. `jump` uses the direct case table and `indirect_jump` uses
-the indirect table. There are no expressions, conditionals, or recursion in
-the primitive syntax. Payload data access is added only for the witness
-below.
+Here L is an explicit loan mode, s is a slot name, τ is a symbol, and x and y
+are local names. The last instruction is one of the two jump forms. The
+binding x names the target node; s names one of that node's slots, whose
+target supplies one of the two symbols. `guess y is τ` observes the immutable
+payload symbol of y's target and gets stuck if it is not τ; outside jumps it
+is the only instruction that can fail. `jump` uses the direct case table and
+`indirect_jump` uses the indirect table. There are no expressions,
+conditionals, or recursion in the primitive syntax. Payload data access is
+added only for the witness below.
 
 The `discard` and `drop` operations are explicit cleanup instructions, not
 implicit side effects of a jump. `discard` removes a loan, splicing any loan
@@ -258,7 +265,7 @@ child of `f`, and `s` is a `shares` root, then
 
 builds a `%resume` node by moving the whole `f` tree, including `p`, and the
 whole `s` tree into the fresh node. Since `%resume` has a cloneable shape, it
-yields `c : mutates [cloneable]`.
+yields `c : mutates @ %resume [cloneable]`.
 
 The expression and operation forms above denote the corresponding heap
 primitive from [`heap.md`](heap.md) or library operation from
@@ -268,24 +275,27 @@ loan, `let p₁ = deref p₀ at left as borrows+mutates` dereferences a mutable
 loan, and `let c′ = clone c` invokes the recursive clone library.
 
 A **local forest** or **binding forest** is a finite forest of names, each
-with a mode, an optional parent name, and a checker-computed `[cloneable]`
-flag. The flag is not written in source commands. Loan names always have a
-parent; only persistent names may be roots. A flagged binding asserts that
-its target node is cloneable. Bindings of mode `shares` or `borrows+shares`
-are always flagged. The checker also maintains that every ancestor of a
-`borrows+mutates` name has mode `mutates` or `borrows+mutates`. We write the
-forest as Δ. For example:
+with a mode, an optional parent name, an optional symbol annotation `@ τ`,
+and a checker-computed `[cloneable]` flag. The annotation and flag are checker
+state, not written in source binding syntax. Loan names always have a parent;
+only persistent names may be roots. An annotated binding asserts that its
+target has payload symbol τ; without an annotation the symbol is unknown. A
+flagged binding asserts that its target node is cloneable. Bindings of mode
+`shares` or `borrows+shares` are always flagged. The checker also maintains
+that every ancestor of a `borrows+mutates` name has mode `mutates` or
+`borrows+mutates`. We write the forest as Δ. For example:
 
-    Δ = r : mutates [cloneable],
-        x : borrows of r [cloneable],
-        y : shares [cloneable],
-        z : borrows of y [cloneable]
+    Δ = r : mutates @ %Branch [cloneable],
+        x : borrows of r @ %Branch [cloneable],
+        y : shares @ %Leaf [cloneable],
+        z : borrows of y @ %Leaf [cloneable]
 
 A name is a **root** of Δ if it has no parent, and a **leaf** of Δ if it is
 not the parent of another name. It is **mutably clear** if no
 `borrows+mutates` name is a descendant, equivalently if it has no
 `borrows+mutates` child in Δ. The loan checker works entirely with these
-finite contexts; it carries no target-node types beyond cloneability flags.
+finite contexts and static shapes; it does not carry payload types beyond
+symbol annotations and cloneability flags.
 
 ## Dynamic machine
 
@@ -299,8 +309,8 @@ A running program consists of:
 - a control state, either a command within a selected case with target symbol
   τ and retained symbol σ, or a stuck control state;
 - a bijection from the current binding context Δ to the named edges of Eₘ
-  preserving modes and parent relationships, with each flagged binding sound
-  as defined below.
+  matching modes and parents, with every symbol annotation matching its
+  target's payload symbol and every flagged binding sound as defined below.
 
 At every continuation-level operation boundary, every node has exactly one
 outgoing edge per declared slot, with the declared mode and parent. Every
@@ -352,14 +362,20 @@ that is atomic with respect to other mutators.
 - **Node construction.** Allocate a fresh node, take mutable access to it,
   give the selected source trees into its slot forest, and discard the access
   loan. Remove the selected source bindings from Δ and add the fresh `mutates`
-  binding, flagged exactly when the constructed symbol has a cloneable shape.
-  The checker first verifies that every cloneable slot receives a flagged
-  source binding.
+  binding annotated `@ τ`, and flagged exactly when the constructed symbol
+  has a cloneable shape. The checker first verifies that every cloneable slot
+  receives a flagged source binding.
 - **Heap primitive operations.** Execute the corresponding operation in
   `heap.md`, updating Δ according to its source and result modes. Source-side
-  preconditions on Fₘ are checked statically in Δ. Checks on a target node's
-  own forest, such as whether a chosen slot pointer is a leaf, run before the
-  heap operation; if one fails, no heap step occurs and execution is stuck.
+  preconditions on Fₘ and target-node shape conditions are checked statically
+  in Δ. Where an operation inspects a slot of a target node, a symbol
+  annotation supplies the shape; the heap invariants make that static check
+  exact, so these operations have no remaining target-node guard and cannot
+  fail at run time.
+- **Guess.** For `guess y is τ`, observe the immutable payload symbol of the
+  target node of y. If it is τ, continue without changing the heap and record
+  the annotation `@ τ` on y in the checker context. Otherwise execution is
+  stuck with no heap change.
 - **Clone and drop.** Execute the composite algorithms of
   [`clone-drop.md`](clone-drop.md). Clone is permitted only through a leaf
   `borrows` binding carrying the cloneability flag; K guarantees that every
@@ -382,11 +398,12 @@ bindings must already have been removed by explicit `discard` or `drop`
 instructions. Let X be the node targeted by x, let τ be its payload symbol,
 and let s be its named slot. Slot s is the **selector slot**, and its target
 is the **retained operand**; let σ be the retained operand's payload symbol.
-The rest of X's slots supply the new local context. The mode of the retained
-operand is the declared mode of the selector slot in shape(τ), and its parent,
-if it is a loan, is the declared parent slot. In particular, the retained
-operand can be a loan supported by another slot of the same target node
-without any ambiguity about its support path.
+If x carries a symbol annotation, it is necessarily `@ τ`. The rest of X's
+slots supply the new local context. The mode of the retained operand is the
+declared mode of the selector slot in shape(τ), and its parent, if it is a
+loan, is the declared parent slot. In particular, the retained operand can be
+a loan supported by another slot of the same target node without any
+ambiguity about its support path.
 
 A node's payload symbol is immutable metadata. Dispatch observes τ and σ
 before making any heap change. This observation creates no edges and changes
@@ -415,39 +432,43 @@ Otherwise, either jump form performs the same atomic composite step:
    outgoing edges of X are now exactly its original slot forest, shape(τ).
 
 The selected case command starts with the mutator X and binding
-context Δ consisting of all slots of shape(τ), named `self.s`. No node is
-cloned, no target node is replaced, and the retained operand's slot, mode,
-parent, and target identity are unchanged. In particular, mutations through
-the retained operand affect the original node. For `indirect_jump`, the
-retained operand is the code node; its captures are not unpacked into Δ but
-remain slots of that node, reachable through ordinary dereferences of
-`self.s`. After dispatch, the two jump forms have identical runtime behaviour.
-Because a jump replaces the mutator and never returns to the old command,
-returning behaviour is represented by an explicit continuation node in a slot
-of X, and hence among the initial bindings of the new mutator.
+context Δ consisting of all slots of shape(τ), named `self.s` and carrying no
+symbol annotations. Dispatch observed the retained operand's symbol σ, but the
+case table does not identify which `self.s` slot supplied σ, so it cannot
+annotate any particular binding. To inspect the shape of a retained or
+captured node, the case must first `guess` its symbol. No node is cloned, no
+target node is replaced, and the retained operand's slot, mode, parent, and
+target identity are unchanged. In particular, mutations through the retained
+operand affect the original node. For `indirect_jump`, the retained operand is
+the code node; its captures are not unpacked into Δ but remain slots of that
+node, reachable through ordinary dereferences of `self.s`. After dispatch, the
+two jump forms have identical runtime behaviour. Because a jump replaces the
+mutator and never returns to the old command, returning behaviour is
+represented by an explicit continuation node in a slot of X, and hence among
+the initial bindings of the new mutator.
 
 ## Loan checker
 
 The loan checker is a static analysis of the commands in a program. It checks
 modes, parent links, leaf access in the current binding forest, affine use,
-and cloneability flags. It does not inspect target-node types or prove that a
-jump finds a dispatch case.
+cloneability flags, and known target symbols. Using symbol annotations and
+shapes, it discharges every target-node shape check outside jumps. It does
+not inspect full payload types or prove that every jump finds a dispatch case.
 
 ### Goals
 
 For every program accepted by the loan checker:
 
-1. Every heap operation started by a well-moded command satisfies all of its
-   source-side and cloneability preconditions. A target-node forest guard
-   that needs runtime information is checked before the operation; if it
-   fails, the operation is not performed and execution stops. No composite
-   instruction begins with an unmet precondition and none fails partway
-   through.
+1. Every instruction other than a guess or a jump satisfies all source-side,
+   target-shape, and cloneability preconditions statically. Its heap
+   realization therefore cannot fail. No composite instruction begins with an
+   unmet precondition and none fails partway through.
 2. At every operation boundary, the current binding context describes exactly
-   the named edges of Fₘ, every node matches its symbol's shape, and
-   at every jump the binding context consists only of the jump target x.
-   Immediately after either jump form the mutator's forest is exactly the
-   slot forest of the target node's symbol.
+   the named edges of Fₘ with matching modes and parents; every symbol
+   annotation is correct; every node matches its symbol's shape; and at every
+   jump the binding context consists only of the jump target x. Immediately
+   after either jump form the mutator's forest is exactly the slot forest of
+   the target node's symbol.
 3. There is no implicit duplication or cleanup of affine pointers. Every loan
    remains represented in a support forest, is explicitly discarded, or moves
    as part of a whole tree. A jump is permitted only when every binding other
@@ -455,18 +476,21 @@ For every program accepted by the loan checker:
    dropped. In a stuck state, outstanding bindings remain visible in the heap
    rather than being silently discharged.
 4. Every completed primitive step preserves H1–H5, and every operation
-   boundary preserves shape correspondence and the three cloneability
-   invariants. In particular, clone never fails a precondition once started,
-   and `fix` never makes a non-cloneable value shared.
-5. Execution may get stuck only because a selector slot or direct or indirect
-   dispatch case is missing or a target-node forest guard fails. It never
-   attempts an operation whose binding-context precondition is false, never
-   partially executes a composite instruction, and never breaks a heap
-   invariant.
+   boundary preserves shape correspondence, sound annotations and flags, and
+   the three cloneability invariants. In particular, clone never fails a
+   precondition once started, and `fix` never makes a non-cloneable value
+   shared.
+5. Execution may get stuck only because `guess` observes a different symbol
+   from the one guessed, or because a jump finds no selector slot or no direct
+   or indirect dispatch case. It never attempts an operation whose
+   binding-context precondition is false, never partially executes a
+   composite instruction, and never breaks a heap invariant.
 
 The checker is conservative and need not accept every safe program. It does
-not inspect payload types; its static summary of a symbol is its slot shape
-together with the cloneability flags on those slots.
+not infer unknown symbols; they become known through construction, through an
+operation that copies a known target symbol, or through an explicit guess. It
+does not inspect payload types; its static summary of a symbol is its slot
+shape together with the cloneability flags on those slots.
 
 ### Static judgement
 
@@ -480,15 +504,17 @@ direct and an indirect table, every direct case `(κ, μ)` is checked under the
 slot forest of shape(κ), and every indirect case `(κ, μ)` is checked under
 the slot forest of shape(μ). In either orientation the shape is that of the
 target node's symbol τ: for each slot s of τ, `self.s` has the declared mode
-and parent. The retained operand's symbol does not itself contribute slots
-to Δ; the retained operand is one of the slots of τ. In this initial context
-a slot binding is flagged when the slot is a cloneable slot or its declared
-parent slot's binding is flagged; parents precede children in declaration
-order, so the rule is well founded. Flags are checker annotations and are
-not written in commands. A binding y is a root, leaf, or mutably clear in Δ
-by the definitions above. Newly introduced names must be fresh, and every
-rule preserves forest structure and the flag rules below. Write flag(y) for
-the checker-computed cloneability annotation on binding y.
+and parent, and has no symbol annotation. The retained operand's symbol does
+not itself contribute slots to Δ; the retained operand is one of the slots of
+τ, but the case table does not identify which slot name a caller will select.
+In this initial context a slot binding is flagged when the slot is a cloneable
+slot or its declared parent slot's binding is flagged; parents precede children
+in declaration order, so the rule is well founded. Flags and symbol
+annotations are checker state and are not written in commands. A binding y is
+a root, leaf, or mutably clear in Δ by the definitions above. Newly introduced
+names must be fresh, and every rule preserves forest structure and the flag
+rules below. Write flag(y) for the checker-computed cloneability annotation
+and sym(y) for the optional symbol annotation on binding y.
 
 The judgement is syntax-directed. Its rules are:
 
@@ -496,40 +522,44 @@ The judgement is syntax-directed. Its rules are:
   binding, with matching modes and parent links. The selected bindings are
   closed under descendants in Δ, so they form whole trees; persistent slots
   name roots of Δ. Every cloneable slot of τ must receive a flagged binding.
-  The rule removes the selected bindings and adds a fresh `x : mutates` root,
-  flagged exactly when τ has a cloneable shape.
+  The rule removes the selected bindings and adds a fresh `x : mutates @ τ`
+  root, flagged exactly when τ has a cloneable shape.
 - **Root loan.** `let x = borrow L of y` requires y to be a leaf persistent
   root. If y is `mutates`, L is `borrows` or `borrows+mutates`; if y is
   `shares`, L is `borrows` or `borrows+shares`. Add `x : L` as a child of y.
-  Set flag(x) = flag(y); both bindings have the same target.
+  Set flag(x) = flag(y) and copy y's symbol annotation, if any, to x; both
+  bindings have the same target.
 - **Reborrow.** `let x = reborrow L of y` requires y to be a leaf loan. The
   allowed L are exactly the heap rules: `borrows` for a `borrows` parent,
   `borrows` or `borrows+mutates` for a `borrows+mutates` parent, and
   `borrows` or `borrows+shares` for a `borrows+shares` parent. Add x as a
-  leaf child of y with flag(x) = flag(y).
+  leaf child of y with flag(x) = flag(y) and the same symbol annotation as y.
 - **Copy.** `let x = copy y` requires y to be a leaf loan of mode `borrows`
   or `borrows+shares`. Add a leaf sibling x with the same mode and parent as
-  y and with flag(x) = flag(y). The source y remains a leaf.
-- **Dereference.** `let x = deref y at s as L` requires y to be a loan. For
-  `borrows` or `borrows+shares`, y must be mutably clear. For
-  `borrows+mutates`, y must be a leaf loan of mode `borrows+mutates`. Add
-  `x : L` as a child of y, flagged when flag(y) holds or L is
-  `borrows+shares`. Conditions on the target node's slot s are local runtime
-  guards: s exists and its edge f is mutably clear for read-only L, or is a
-  leaf for mutable L; and f's mode permits L. Target f must be
-  `shares` or `borrows+shares` when L is `borrows+shares`, and `mutates` or
-  `borrows+mutates` when L is `borrows+mutates`; `borrows` permits every
-  target mode.
+  y, with flag(x) = flag(y) and y's symbol annotation, if any. The source y
+  remains a leaf.
+- **Dereference.** `let x = deref y at s as L` requires y to be a loan with a
+  symbol annotation `@ τ`. Using shape(τ), the checker verifies that slot s
+  exists and that its edge f satisfies the shape side of the heap dereference
+  rule: f is mutably clear for read-only L, or is a leaf for
+  `borrows+mutates`; and f's mode permits L. Thus `borrows` permits any mode,
+  `borrows+shares` additionally requires `shares` or `borrows+shares`, and
+  `borrows+mutates` requires `mutates` or `borrows+mutates`. Independently,
+  y must be mutably clear in Δ for `borrows` or `borrows+shares`, and must be
+  a leaf loan of mode `borrows+mutates` for `borrows+mutates`. Add `x : L` as
+  a child of y with no symbol annotation, flagged when flag(y) holds or L is
+  `borrows+shares`.
 - **Demote, fix, and share.** `demote y` requires a leaf loan of mode
   `borrows+mutates` or `borrows+shares`, changes it to `borrows`, and
-  preserves its flag. `fix y` requires a leaf `mutates` root flagged
-  cloneable and changes it to a `shares` root; the flag stays true.
-  `share y` requires a leaf `borrows+shares` loan and changes it to a
-  `shares` root, removing its parent link; its flag is already true.
+  preserves its flag and symbol annotation. `fix y` requires a leaf `mutates`
+  root flagged cloneable and changes it to a `shares` root; the flag and
+  symbol annotation stay. `share y` requires a leaf `borrows+shares` loan and
+  changes it to a `shares` root, removing its parent link; its flag and symbol
+  annotation stay.
 - **Discard.** `discard y` requires y to be a loan of any loan mode. It removes
   y and splices its children onto its parent, whether or not y is a leaf; the
-  children keep their flags. The rule has no resulting binding for y. It does
-  not apply to a `shares` pointer.
+  children keep their flags and symbol annotations. The rule has no resulting
+  binding for y. It does not apply to a `shares` pointer.
 - **Drop and clone.** `drop y` requires y to be a leaf persistent root, of
   mode either `mutates` or `shares`, and removes y from Δ. If y is `mutates`,
   the heap-library drop recursively destroys its target tree. If y is
@@ -537,9 +567,13 @@ The judgement is syntax-directed. Its rules are:
   otherwise only y is removed. The reference-count outcome is internal to
   drop and no resulting binding is introduced, so no flag is needed and the
   continuation does not branch on `rc`. `let x = clone y` requires a leaf
-  `borrows` loan flagged cloneable, adds a fresh flagged `x : mutates` root,
-  and leaves y unchanged. Its recursive precondition is the cloneability of
-  y's target.
+  `borrows` loan flagged cloneable, adds a fresh flagged `x : mutates` root
+  carrying y's symbol annotation, if any, and leaves y unchanged. Its
+  recursive precondition is the cloneability of y's target.
+- **Guess.** `guess y is τ` requires y to have no symbol annotation. It adds
+  the annotation `@ τ` to y without changing its mode, parent, or flag. It may
+  apply to any binding, regardless of leaf status or mutably-clear status,
+  because observing an immutable payload symbol is not a heap read or write.
 - **Jumps.** Both `jump x at s` and `indirect_jump x at s` require Δ to consist
   solely of x, with x a leaf `mutates` root. The slot name s and the payload
   symbols determining the case are observed at run time; no cloneability flag
@@ -553,11 +587,12 @@ The judgement is syntax-directed. Its rules are:
   jump is permitted only when x is the sole binding; any other binding must
   have been consumed, explicitly discarded, or explicitly dropped earlier.
 
-The check is local and does not inspect the heap graph. Target-slot guards
-remain where Δ carries no target-node type; if one fails, execution stops
-before the affected heap operation. Every other precondition is statically
+The check is local and uses only Δ and static shapes; it does not inspect the
+heap graph. Every target-node slot check outside jumps is discharged from a
+symbol annotation and its shape, so the only runtime symbol inspections are
+`guess` and dispatch at jumps. Every other precondition is statically
 certified, so in particular clone needs no recursive runtime precondition
-check beyond the guard that its source binding is flagged.
+check beyond its flagged source.
 
 ### Soundness proof
 
@@ -567,17 +602,19 @@ We prove the following theorem by induction over execution.
 [`clone-drop.md`](clone-drop.md), let Π be a well-moded program. Start
 execution at an operation boundary whose heap satisfies H1–H5, shape
 correspondence, and the three cloneability invariants, and whose binding
-context Δ maps bijectively to Eₘ preserving modes and parents with every
-flagged binding targeting a cloneable node. Then at every later operation
-boundary H1–H5, shape and context correspondence, and all three cloneability
-invariants hold; every operation that starts satisfies all source-side and
-cloneability preconditions; every completed primitive step is permitted; and
-any stuck state satisfies the same invariants.
+context Δ maps bijectively to Eₘ matching modes and parents, with every
+symbol annotation correct and every flagged binding targeting a cloneable
+node. Then at every later operation boundary H1–H5, shape and context
+correspondence, and all three cloneability invariants hold; every instruction
+other than a guess or a jump satisfies all of its source-side, target-shape,
+and cloneability preconditions; every completed primitive step is permitted;
+and any stuck state satisfies the same invariants.
 
 **Proof.** Call the map from Δ to the named edges of Fₘ the context
-invariant, and call the condition that every node has exactly its symbol's
-shape the shape invariant. We first record a consequence of H1–H5 and
-invariant I1.
+invariant; call the condition that every node has exactly its symbol's shape
+the shape invariant; and call the condition that every annotated binding
+targets a node with its annotated symbol the symbol invariant. We first record
+a consequence of H1–H5 and invariant I1.
 
 **Lemma (cloneability propagation).** If K(u) and there is a persistent path
 from u to v, then K(v). In particular, if K(u) and f ∈ Fᵤ, then K(tgt(f)).
@@ -640,28 +677,43 @@ Discarding a loan preserves its children's targets and flags, and `drop`
 removes a leaf persistent root. Thus every flagged binding at the next
 boundary targets a cloneable node.
 
+**Symbol invariant.** If a binding y in Δ carries `@ τ`, its target node has
+payload symbol τ. Construction annotates the fresh x with the constructed
+symbol τ. Root loan, reborrow, and copy create bindings with the same target
+as their source and copy its symbol annotation; demote, fix, and share retain
+both target and annotation. Dereference creates x without an annotation.
+Clone copies the source payload symbol, so it preserves any source annotation
+on the fresh binding. Discard removes only the named edge and preserves its
+children's annotations; drop removes its binding. A guess continues only
+after observing `τ`, and the slot bindings introduced by a jump have no
+annotations. Hence every annotation at the next boundary is sound.
+
 For an atomic statement, the static rule checks exactly the source-side
 preconditions in the mutator's forest Fₘ. Mode, parent, leaf, and
 mutably-clear conditions on Δ therefore transfer to the corresponding heap
-edges. Conditions on a target node's forest are guards checked immediately
-before the primitive; if a guard fails, no primitive runs and execution is
-stuck. Otherwise the heap preservation proof for that primitive applies, and
-the static update to Δ is exactly the update to the named edges. Reading and
-writing in the witness leave the graph unchanged. The reference-count
-outcomes of `drop` on a `shares` root are internal to that composite step:
-both remove the binding from Δ and neither branches the continuation.
+edges. Where a primitive names a slot of a target node, as dereference does,
+the static rule uses a symbol annotation and the corresponding shape to check
+slot existence, mode, leaf status, and mutably-clear status in that node's
+slot forest. The symbol and shape invariants make those checks exact, so no
+target-node guard remains and the heap preservation proof for that primitive
+applies. The static update to Δ is exactly the update to the named edges. A
+successful guess leaves the heap unchanged and makes its new annotation sound;
+a failed guess leaves both heap and context unchanged. Reading and writing in
+the witness leave the graph unchanged. The reference-count outcomes of `drop`
+on a `shares` root are internal to that composite step: both remove the
+binding from Δ and neither branches the continuation.
 
 Construction allocates a fresh node, attaches a mutable access loan, gives
 each selected source tree to the node, and discards the access loan. The
 closure-under-descendants and shape premises ensure the selected bindings are
 whole trees matching the declared shape, so the `give` proof applies and the
 new node satisfies shape correspondence. The rule removes exactly those
-bindings and adds the new `mutates` root, with the flag established above.
-Every selected tree is moved whole, so hitting a precondition cannot fail
-partway through. The library `drop` is a finite composition of valid
-primitives from a leaf persistent binding and removes exactly that binding,
-destroying only its uniquely owned target tree without an unchecked
-precondition.
+bindings and adds the new `mutates` root annotated `@ τ`, with the flag
+established above. Every selected tree is moved whole, so hitting a
+precondition cannot fail partway through. The library `drop` is a finite
+composition of valid primitives from a leaf persistent binding and removes
+exactly that binding, destroying only its uniquely owned target tree without
+an unchecked precondition.
 
 The clone algorithm relies on the Clone Correspondence Lemma in
 [`clone-drop.md`](clone-drop.md): a successful clone returns a fresh node with
@@ -674,7 +726,7 @@ is mutably clear, and the recursive read-only dereferences used by clone
 cannot fail their precondition. The working loan remains mutably clear
 because clone adds only `borrows` and `borrows+shares` children. Given the
 lemma, the static clone rule adds precisely the fresh flagged `mutates`
-binding produced at run time.
+binding produced at run time, with the source's symbol annotation when present.
 
 At a jump, dispatch observes the immutable payload symbol τ of the target node
 X and the payload symbol σ of its selector slot's target before any
@@ -695,13 +747,14 @@ including the temporary slot at X. Every step is a proved heap primitive and
 no precondition can fail. X now has exactly its original outgoing edges, so
 its forest is precisely the slot forest of shape(τ). By well-modedness, the
 selected case was checked under shape(τ) in either orientation, so the new
-binding context is exactly the context under which it was checked and the
-induction hypothesis applies.
+binding context, including its absence of symbol annotations, is exactly the
+context under which it was checked and the induction hypothesis applies.
 
-Construction, drop, clone, and the core of either jump form therefore cannot
-fail partway through. The only possible failures are a missing selector slot,
-a missing dispatch case, or a target-node guard in an atomic primitive; all
-leave a valid heap and context. ∎
+Construction, drop, clone, explicit cleanup, and the core of either jump form
+therefore cannot fail partway through. A guess fails only by observing a
+different symbol, and a jump fails only because its selector slot or dispatch
+case is missing. These are the only possible failures, and all leave a valid
+heap and context. ∎
 
 The proof uses the Clone Correspondence Lemma proved in
 [`clone-drop.md`](clone-drop.md). All other heap operations used above have
@@ -718,12 +771,14 @@ potentially large value. The following witness shows that they do.
 For this example only, extend a node payload from a symbol to a pair of a
 symbol and optional ground data. Ground data are not pointers and carry no
 modes. Let `%Leaf` payloads carry a ground integer, while `%Branch` payloads
-carry no ground component. Add two payload operations: `let n = read p` reads
-the ground integer through a leaf loan, and `write p := e` updates it through
-a leaf `borrows+mutates` loan. Neither operation changes the node's symbol or
-slot forest, and the loan checker ignores ground components. The result n is
-a ground value, not a binding in Δ. These extensions do not change any heap
-rule.
+carry no ground component. Add two payload operations: `let n = read p`
+requires a leaf loan annotated `@ %Leaf` and reads its ground integer;
+`write p := e` requires a leaf `borrows+mutates` loan annotated `@ %Leaf` and
+updates it. Neither operation changes the node's symbol or slot forest, and
+the loan checker checks only the symbol annotation and ignores the ground
+component itself. The result n is a ground value, not a binding in Δ. These
+extensions do not change any heap rule and, once the checker accepts them,
+these operations cannot fail at run time.
 
 Define two symbols with shapes:
 
@@ -737,7 +792,8 @@ Define two symbols with shapes:
 Suppose the mutator owns a large binary tree through a leaf
 `mutates` root `r` pointing to the root node. Every `%Branch` node has two
 `mutates` children. The tree may contain arbitrarily many nodes in subtrees
-not on the chosen path.
+not on the chosen path. If `r`'s symbol is not already known, first insert
+`guess r is %Branch`; otherwise assume `r` is annotated `@ %Branch`.
 
 To update a leaf at a fixed path, for example left, right, left, …, use the
 following fragment before the continuation command's final jump:
@@ -745,13 +801,16 @@ following fragment before the continuation command's final jump:
     let p₀ = borrow borrows+mutates of r;
     let p₁ = deref p₀ at left as borrows+mutates;
     discard p₀;
+    guess p₁ is %Branch;
     let p₂ = deref p₁ at right as borrows+mutates;
     discard p₁;
+    guess p₂ is %Branch;
     let p₃ = deref p₂ at left as borrows+mutates;
     discard p₂;
-    …                                      // continue to the leaf
+    …                // repeat guess %Branch, deref, and discard to the leaf
     let pₖ = deref pₖ₋₁ at … as borrows+mutates;
     discard pₖ₋₁;
+    guess pₖ is %Leaf;
     let n = read pₖ;
     write pₖ := n + 1;
     discard pₖ;
@@ -760,20 +819,23 @@ Each intermediate `discard pᵢ` discards a non-leaf loan, so its child
 `pᵢ₊₁` is spliced onto `r`. After that discard, Fₘ contains only `r` and
 the single leaf loan `pᵢ₊₁`; while deriving a successor from the current
 leaf, there are at most two loan edges in Fₘ. Each dereference uses the
-current leaf `borrows+mutates` pointer and a selected target slot that is a
-leaf `mutates` pointer. When `pₖ` is reached it is a leaf, so `read` and
-`write` are permitted. No node is cloned or freed, and the subtrees not on
-the path are never traversed; they remain owned by their original nodes.
-The payload update occurs in the existing `%Leaf` node.
+current leaf `borrows+mutates` pointer, whose target symbol must be known, and
+checks a selected slot of shape(`%Branch`) that is a leaf `mutates` pointer.
+Each `guess` establishes that annotation; if the tree has a different shape
+at that point, execution gets stuck before the heap changes. The final
+`guess pₖ is %Leaf` enables `read` and `write`. No node is cloned or freed,
+and the subtrees not on the path are never traversed; they remain owned by
+their original nodes. The payload update occurs in the existing `%Leaf` node.
 
 Discarding the final `pₖ` restores `r` as a leaf. The loan checker accepts
 the fragment: its context has a `mutates` root and at most one leaf
 `borrows+mutates` child, each dereference uses a leaf, each intermediate
-`discard` is permitted on a non-leaf loan and splices its child, and the
-final read and write use the leaf `pₖ`. The sequence uses O(k) pointer
-operations and O(1) live loan pointers, with no saved stack of parent
-pointers. This is in contrast to a pure functional update, which must retain
-the path in order to rebuild the tree.
+`discard` is permitted on a non-leaf loan and splices its child, each guess
+annotates the current target symbol, and the final read and write use the
+leaf `pₖ` annotated `@ %Leaf`. The sequence uses O(k) pointer operations and
+guesses and O(1) live loan pointers, with no saved stack of parent pointers.
+This is in contrast to a pure functional update, which must retain the path
+in order to rebuild the tree.
 
 The same jump rule also allows dispatch on a borrowed tree node
 without copying it. For example, extend the shapes with
@@ -795,10 +857,11 @@ the message symbol. The construction moves `r` and `k` into `d`, leaving `d`
 as the mutator's only binding, so the jump meets the empty-mutator condition.
 The jump pivots into `d`, making it the mutator. The selected case has the
 original node targeted by `pₖ` in the slot binding `self.at`, with mode
-`borrows+mutates`. It can inspect that node's symbol through a later direct
-dispatch, descend through one of its children, or write its payload in place.
-No tree node is copied, and the update is made through the same heap node that
-the original tree owns.
+`borrows+mutates` and no initial symbol annotation. After guessing its symbol,
+the case can inspect that node through a later direct dispatch, descend
+through one of its children, or write its payload in place. No tree node is
+copied, and the update is made through the same heap node that the original
+tree owns.
 
 This is the intended shnam pattern: unique ownership of the root permits
 temporary mutable loans down a path, while the rest of the potentially very
@@ -810,8 +873,9 @@ The realization maps every node to a heap node whose payload contains its
 symbol and whose edges have the modes and parents of its shape, and maps the
 calculus mutator to a heap mutator whose outgoing edges are its bindings.
 A binding context maps bijectively to the named edges of Fₘ, as in the
-theorem above. Its cloneability flags are static assertions about K, not
-fields of heap nodes; a flagged binding is sound exactly when its target
+theorem above. Its symbol annotations and cloneability flags are static
+assertions, not fields of heap nodes: an annotated binding is sound when its
+target has that symbol, and a flagged binding is sound exactly when its target
 satisfies K.
 
 The statement rules above have direct heap realizations, and the soundness
@@ -823,12 +887,9 @@ unchanged.
 
 ## Open issues
 
-- Decide whether immutable payload-symbol inspection for dispatch should be
-  recorded as a heap observation axiom. It is currently jump-only, creates no
-  edge, and leaves the graph unchanged.
-- Decide which target-node leaf and mutably-clear guards should be discharged
-  by a payload/shape checker. Remote forest state is not visible to the local
-  loan checker, so these remain guarded stuck transitions for now.
+- Decide whether immutable payload-symbol inspection for `guess` and dispatch
+  should be recorded as a heap observation axiom. Both create no edge and
+  leave the graph unchanged.
 - Decide how ground data and payload types should be presented at this level;
   they are used only as an illustrative extension in the witness.
 - Settle the lambda-calculus lowering of ordinary calls and returns through

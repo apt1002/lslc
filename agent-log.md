@@ -502,3 +502,29 @@
   return-continuation detail in the Jumps section.
 - Shortened the soundness-theorem closing paragraph so it no longer repeats
   the Overview's list of permitted stuck states.
+
+### Symbol annotations and explicit guesses
+
+- Added optional target-symbol annotations `@ τ` to binding contexts and local
+  forests. They record static knowledge about a binding's target, not fields
+  of heap nodes or edge labels. Construction introduces `@ τ`; target-
+  preserving operations copy it, clone copies it to the fresh binding, and
+  dereference deliberately starts unannotated because shape declarations say
+  nothing about a slot target's symbol.
+- Added `guess y is τ`. It observes the immutable payload symbol of y's target,
+  succeeds without changing the heap, and gets stuck if the symbol differs.
+  It imposes no leaf or mutably-clear restriction because observing metadata
+  is neither a heap read nor a heap write.
+- Required dereference sources to carry a symbol annotation. The checker now
+  uses that annotation and `shape(τ)` to discharge slot existence, mode, leaf,
+  and mutably-clear premises statically. No target-node guard remains in an
+  atomic primitive, so wrong guesses and failed jump selector/dispatch checks
+  are the only run-time failures.
+- Left every `self.s` binding immediately after a jump unannotated. Dispatch
+  observes the retained operand's symbol σ, but the case table is indexed only
+  by the symbol pair and does not identify which slot `s` supplied σ. A case
+  that needs the retained node's shape must therefore guess it explicitly.
+- Updated the in-place mutation witness to guess `%Branch` before each
+  shape-dependent dereference and `%Leaf` before reading and writing. Updated
+  the lambda-calculus mode-checking goal and removed the obsolete target-node
+  guard item from `plan.md`.
