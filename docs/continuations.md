@@ -203,6 +203,13 @@ the indirect table. There are no expressions, function calls, conditionals,
 or recursion in the primitive syntax. Payload data access is added only for
 the witness below.
 
+The `discard` and `drop` operations are explicit cleanup instructions, not
+implicit side effects of a jump. `discard` removes a loan, splicing any loan
+children onto its parent; `drop` removes a leaf persistent root and destroys
+its target only when uniquely owned. To discharge a complete tree, a compiler
+first discards its loan edges and then drops its persistent root. Before a
+jump, it inserts such cleanup for every binding except the jump target x.
+
 The first form constructs a node of symbol τ. The names yᵢ are
 existing distinct local bindings, one for every slot sᵢ of τ. Their modes
 and parent relationships must match the shape of τ. They must also form a
@@ -343,15 +350,17 @@ that is atomic with respect to other mutators.
 ### Jumps
 
 `jump x at s` is a **direct jump**, and `indirect_jump x at s` is an
-**indirect jump**. Both require x to be a leaf `mutates` root of Fₘ. Let X be
-the node targeted by x, let τ be its payload symbol, and let s be its named
-slot. Slot s is the **selector slot**, and its target is the **retained
-operand**; let σ be the retained operand's payload symbol. The rest of X's
-slots supply the new local context. The mode of the retained operand is the
-declared mode of the selector slot in shape(τ), and its parent, if it is a
-loan, is the declared parent slot. In particular, the retained operand can be
-a loan supported by another slot of the same target node without any ambiguity
-about its support path.
+**indirect jump**. Both require Fₘ = {x}, with x a leaf `mutates` root. Thus,
+apart from the jump target x, the mutator is empty at a jump; any other
+bindings must already have been removed by explicit `discard` or `drop`
+instructions. Let X be the node targeted by x, let τ be its payload symbol,
+and let s be its named slot. Slot s is the **selector slot**, and its target
+is the **retained operand**; let σ be the retained operand's payload symbol.
+The rest of X's slots supply the new local context. The mode of the retained
+operand is the declared mode of the selector slot in shape(τ), and its parent,
+if it is a loan, is the declared parent slot. In particular, the retained
+operand can be a loan supported by another slot of the same target node
+without any ambiguity about its support path.
 
 A node's payload symbol is immutable metadata. Dispatch observes τ and σ
 before making any heap change. This observation creates no edges and changes
@@ -373,13 +382,11 @@ Otherwise, either jump form performs the same atomic composite step:
 1. Pivot on x. By the heap pivot rule, X becomes the mutator, x is removed
    from the old mutator, and a fresh leaf `mutates` edge
    r : X → m_old is added to X in a fresh slot.
-2. Dispose every binding left in the old mutator m_old. The new mutator X
-   obtains a leaf `borrows+mutates` access loan p under r, repeatedly takes
-   each root tree of F_{m_old} into F_X and disposes it by the standard
-   root-tree procedure, discards p, and finally frees r and the empty node
-   m_old.
-3. Remove the temporary slot containing r. The outgoing edges of X are now
-   exactly its original slot forest, the slot forest of shape(τ).
+2. Free m_old using r. Because x was the old mutator's only binding, m_old
+   has no outgoing edges after step 1. The edge r is therefore a leaf
+   `mutates` root targeting an empty node of reference count 1, so the heap
+   freeing rule removes r and m_old, including r's temporary slot at X. The
+   outgoing edges of X are now exactly its original slot forest, shape(τ).
 
 The selected case command starts with the mutator X and binding
 context Δ consisting of all slots of shape(τ), named `self.s`. No node is
@@ -418,12 +425,15 @@ For every program accepted by the loan checker:
    through.
 2. At every operation boundary, the current binding context describes exactly
    the named edges of Fₘ, every node matches its symbol's shape, and
-   immediately after either jump form the mutator's forest is exactly the slot
-   forest of the target node's symbol.
-3. There is no implicit duplication of affine pointers. Every loan remains
-   represented in a support forest, is explicitly discarded, or moves as part
-   of a whole tree. In a stuck state, outstanding loans remain visible in the
-   heap rather than being silently discharged.
+   at every jump the binding context consists only of the jump target x.
+   Immediately after either jump form the mutator's forest is exactly the
+   slot forest of the target node's symbol.
+3. There is no implicit duplication or cleanup of affine pointers. Every loan
+   remains represented in a support forest, is explicitly discarded, or moves
+   as part of a whole tree. A jump is permitted only when every binding other
+   than x has already been consumed, explicitly discarded, or explicitly
+   dropped. In a stuck state, outstanding bindings remain visible in the heap
+   rather than being silently discharged.
 4. Every completed primitive step preserves H1–H5, and every operation
    boundary preserves shape correspondence and the three cloneability
    invariants. In particular, clone never fails a precondition once started,
@@ -510,17 +520,18 @@ The judgement is syntax-directed. Its rules are:
   `borrows` loan flagged cloneable, adds a fresh flagged `x : mutates` root,
   and leaves y unchanged. Its recursive precondition is the cloneability of
   y's target.
-- **Jumps.** Both `jump x at s` and `indirect_jump x at s` require x to be a
-  leaf `mutates` root of Δ. The slot name s and the payload symbols
-  determining the case are observed at run time; no cloneability flag is
-  tested because X's slot forest is preserved intact. Either jump is
+- **Jumps.** Both `jump x at s` and `indirect_jump x at s` require Δ to consist
+  solely of x, with x a leaf `mutates` root. The slot name s and the payload
+  symbols determining the case are observed at run time; no cloneability flag
+  is tested because X's slot forest is preserved intact. Either jump is
   terminal, so it has no resulting Δ. A direct jump looks up `(τ, σ)` in the
   direct table and an indirect jump looks up `(σ, τ)` in the indirect table,
   where τ is the target node's symbol and σ is the retained operand's symbol.
   In both cases the selected case context was checked under shape(τ).
 - **Sequencing.** After each statement's Δ update, the remaining command is
-  checked. No affine binding is duplicated, and a terminal jump accepts any
-  remaining bindings because the cleanup sequence can dispose of them all.
+  checked. No affine binding is duplicated or silently cleaned up. A terminal
+  jump is permitted only when x is the sole binding; any other binding must
+  have been consumed, explicitly discarded, or explicitly dropped earlier.
 
 The check is local and does not inspect the heap graph. Target-slot guards
 remain where Δ carries no target-node type; if one fails, execution stops
@@ -580,8 +591,8 @@ Lemma. No other instruction changes the outgoing forest of an existing node:
 operations such as `fix`, `share`, and `deref` modify Fₘ rather than Fᵥ,
 while `give` inside construction and clone targets only a fresh node.
 Immediately before either jump form, the target node X satisfies I2; the pivot
-leaves its original outgoing edges unchanged, and disposing the old mutator
-does not alter them. Hence I2 also holds for the initial bindings when X
+leaves its original outgoing edges unchanged, and freeing the old mutator does
+not alter them. Hence I2 also holds for the initial bindings when X
 becomes the mutator. Thus I2 holds at the next operation boundary.
 
 **Invariant I3.** We check each flag rule. Root loan, reborrow, copy, and
@@ -656,16 +667,16 @@ makes X the mutator. X's original slot forest is untouched; in particular,
 the retained operand remains in exactly its declared slot with its mode,
 parent, and target identity preserved.
 
-The temporary edge from X to the old mutator m_old is a leaf `mutates` root.
-A mutable access loan under that edge allows X to take each remaining root
-tree of F_{m_old} into F_X and dispose it using the same valid root-tree
-procedure used elsewhere. Once F_{m_old} is empty, discarding the access loan
-and freeing the temporary edge also frees m_old. Every step is a proved heap
-primitive and no precondition can fail. After removing the temporary slot, X
-has exactly its original outgoing edges, so its forest is precisely the slot
-forest of shape(τ). By well-modedness, the selected case was checked under
-shape(τ) in either orientation, so the new binding context is exactly the
-context under which it was checked and the induction hypothesis applies.
+By the static jump rule, Δ consists only of x, so Fₘ = {x} immediately before
+the jump. After the pivot, the old mutator m_old has no outgoing edges, and the
+temporary edge r : X → m_old is its only incoming edge. Thus rc(m_old) = 1 and
+r is a leaf `mutates` root, so the heap freeing rule removes r and m_old,
+including the temporary slot at X. Every step is a proved heap primitive and
+no precondition can fail. X now has exactly its original outgoing edges, so
+its forest is precisely the slot forest of shape(τ). By well-modedness, the
+selected case was checked under shape(τ) in either orientation, so the new
+binding context is exactly the context under which it was checked and the
+induction hypothesis applies.
 
 Construction, drop, clone, and the core of either jump form therefore cannot
 fail partway through. The only possible failures are a missing selector slot,
@@ -761,12 +772,14 @@ While `pₖ` is a leaf child of the owned root `r`, construct
 
 where `k` is the continuation for the rest of the traversal. This is a direct
 jump: `%Descend` supplies the code symbol and the tree node's symbol supplies
-the message symbol. The jump pivots into `d`, making it the mutator. The
-selected case has the original node targeted by `pₖ` in the slot binding
-`self.at`, with mode `borrows+mutates`. It can inspect that node's symbol
-through a later direct dispatch, descend through one of its children, or write
-its payload in place. No tree node is copied, and the update is made through
-the same heap node that the original tree owns.
+the message symbol. The construction moves `r` and `k` into `d`, leaving `d`
+as the mutator's only binding, so the jump meets the empty-mutator condition.
+The jump pivots into `d`, making it the mutator. The selected case has the
+original node targeted by `pₖ` in the slot binding `self.at`, with mode
+`borrows+mutates`. It can inspect that node's symbol through a later direct
+dispatch, descend through one of its children, or write its payload in place.
+No tree node is copied, and the update is made through the same heap node that
+the original tree owns.
 
 This is the intended shnam pattern: unique ownership of the root permits
 temporary mutable loans down a path, while the rest of the potentially very

@@ -477,3 +477,15 @@
   operand at the start of the Jumps section.
 - Removed the jump-specific Summary row and reworded earlier references so
   the static language does not depend on terms defined later.
+
+### Require explicit cleanup before jumps
+
+- Required Fₘ = {x} at every jump, so the mutator has no binding other than
+  the jump target. A jump no longer disposes leftover bindings implicitly.
+- Made `discard` and `drop` explicit compiler-inserted cleanup operations.
+  The compiler clears remaining trees by discarding loan edges and dropping
+  leaf persistent roots before the jump.
+- Simplified the jump transition: after pivoting on x, the old mutator has no
+  outgoing edges and rc 1, so the heap freeing rule removes it directly
+  through the reversal edge.
+- Updated the checker goals and rules, soundness proof, and witness.
