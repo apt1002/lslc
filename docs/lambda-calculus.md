@@ -40,11 +40,12 @@ continuation.
    capture in the same object, and a loan in a method signature is supported
    by the invocation frame's return-continuation slot or an earlier parameter.
 5. **Calls retain identities without cloning.** A method call constructs a
-   persistent invocation frame whose symbol is the method name. The frame has
-   a persistent slot pointing to the return continuation, followed by slots
-   for `self` and the declared parameters. Entering the frame pivots into it
-   and jumps on `self`, dispatching on the receiver's object symbol. A shared
-   or borrowed receiver keeps its identity and is not cloned for dispatch.
+   persistent invocation frame whose symbol is the method symbol for the
+   selected source method and signature. The frame has a persistent
+   slot pointing to the return continuation, followed by slots for `self` and
+   the declared parameters. Entering the frame pivots into it and jumps on
+   `self`, dispatching on the receiver's object symbol. A shared or borrowed
+   receiver keeps its identity and is not cloned for dispatch.
 6. **The compiler generates control continuations, not user-visible
    functions.** Return continuations and intermediate evaluation
    continuations are compiler-generated nodes with explicit shapes.
@@ -122,18 +123,29 @@ return continuation. A method body does not have a separate capture list: its
 free data must come from `self`, its parameters, or local bindings, and the
 captures of `self` are accessed as `self.name`.
 
-The symbol of a method invocation frame is the method name. Since a
-continuation-calculus symbol has only one shape, every declaration of a
-method named `M` must have the same **method signature shape**: the ordered
-list of modes and lender positions for `self` and the parameters, with `ret`
-as the implicit preceding slot. Parameter names are local to each method
-body; the compiler maps them onto canonical invocation-frame slots. An object
-may declare at most one method with a given name.
+The compiler assigns a distinct **method symbol** to every distinct
+`(M, signature)` pair, where `M` is a source method name and the signature is
+the ordered list of modes and lender positions for `self` and the parameters,
+with `ret` as the implicit preceding slot, together with the return mode.
+Different objects may therefore reuse the same source method name with
+different signatures; their invocation frames use different method symbols.
+An object still declares at most one method with a given source name.
+Parameter names are local to each method body; the compiler maps them onto
+canonical invocation-frame slots.
 
-If object `C` declares method `M`, compilation generates the dispatch case
-`case M.self is C` for that method. If a method call reaches an object that
-does not declare `M`, the jump has no matching case and execution is stuck
-until a future type checker rules out that situation.
+The compiler must select a method symbol before constructing an invocation
+frame. Without a type checker, the receiver must carry a known object symbol,
+established by construction, case dispatch, or an explicit `guess` (and
+preserved by operations that copy a known value); this determines the
+applicable declaration and signature. If `m` is the selected method symbol
+for a declaration of `M`, compilation generates the dispatch case
+`case m.self is C` for object `C`. If the selected object does not declare
+that signature, the jump has no matching case and execution is stuck until a
+future type checker rules out that situation.
+
+All object and method declarations are top-level and mutually visible.
+Recursion and mutual recursion therefore need no separate recursive binder:
+a method body may call any declared method, including one of its own object.
 
 An object may have no captures or no methods. For example,
 
@@ -158,6 +170,7 @@ The initial concrete grammar is
     term ::= let x : mode = expr ; term
            | return expr
            | match expr as x { arm; ... }
+           | guess x is C ; term
            | expr
 
     arm ::= C -> term
@@ -174,7 +187,9 @@ The initial concrete grammar is
            | swap expr at s with expr
 
 In the grammar, `C` ranges over object names, `M` over method names, `s` over
-capture-slot names, and `x` over binders. A method call is receiver-first:
+capture-slot names, and `x` over binders. A `capture-decl` or
+`parameter-decl` is a binder with an optional trailing `[cloneable]` marker,
+as described under object and method shapes. A method call is receiver-first:
 `receiver.M(arg₁, ..., argₙ)`. A slot selection `object.s` borrows from the
 receiver as required by the heap rules and dereferences its capture slot `s`.
 Thus inside a method body a capture is accessed as `self.name`, and inside a
@@ -185,16 +200,24 @@ The expression forms have the following intended roles:
 
 - A variable denotes the current binding of that name, or a use that moves an
   affine binding.
-- An object construction `C(expr, ...)` allocates a fresh `C` node and moves
-  the selected capture trees into its slots.
-- A method call `expr.M(expr, ...)` evaluates the receiver and arguments,
-  constructs a method frame with symbol `M`, pivots into it, and dispatches to
-  the selected object's method implementation.
+- An object construction `C(expr, ...)` allocates a fresh node with known
+  symbol `C` and moves the selected capture trees into its slots.
+- A method call `expr.M(expr, ...)` uses the receiver's known object symbol to
+  select the method symbol, evaluates the receiver and arguments, constructs a
+  method frame with that symbol, pivots into it, and dispatches to the selected
+  object's method implementation.
 - A slot selection `expr.name` borrows from the receiver object and dereferences
   its capture slot `name`, subject to the heap dereference and lending rules.
 - `match expr as x` preserves the scrutinee's identity and mode in `x`,
   observes its object symbol, and enters the matching object case without
-  unpacking or cloning the capture slots.
+  unpacking or cloning the capture slots. Within the arm for `C`, the checker
+  knows that `x` has symbol `C`.
+- `guess x is C; term` observes the symbol of binding `x`, whose symbol is
+  not already known, and asserts that it is object symbol `C`. It preserves
+  `x`'s identity, mode, lender, and cloneability; if the symbol is `C`, the
+  checker knows it throughout `term`, and otherwise execution gets stuck. It
+  supplies symbol knowledge for capture access, `swap`, and method calls when
+  construction or case dispatch has not done so.
 - `clone` produces a fresh mutable copy when its source mode permits cloning.
 - `drop`, `fix`, and `share` expose the corresponding heap ownership changes.
 - `borrow` introduces an explicit loan of the selected mode.
@@ -204,6 +227,10 @@ The expression forms have the following intended roles:
   the replacement a leaf persistent binding of the slot's mode; no clone of
   the receiver or its captures is involved.
 - `return` sends the result to the current return continuation.
+
+`clone`, `drop`, `fix`, `share`, `borrow`, and `swap` are primitive operations
+in this core. `clone` and `drop` could later move into a library built from
+lower-level operations; no other move to a library is currently proposed.
 
 There is no standalone lambda expression in this core. A function value is
 represented by an object with captures and an invocation method. The exact
@@ -218,18 +245,23 @@ live while later operands are checked.
 
 Every object declaration `C` determines one capture shape, whose slots are the
 declared captures. Every object value has symbol `C`, and its outgoing slot
-forest realizes that capture shape. A capture shape is **cloneable** when it
-contains no `borrows+mutates` slot, every `mutates` slot is explicitly marked
-cloneable or has an expression proven cloneable by the source checker, and
-every `shares` slot has the continuation cloneability invariant. Cloneability
-markers at source level are still under discussion; the continuation checker
-already requires the corresponding runtime invariant.
+forest realizes that capture shape. Capture slots and method parameters use
+the continuation calculus's cloneability annotations: slots may carry the
+optional `[cloneable]` marker, and `shares` and `borrows+shares` slots are
+cloneable automatically. A slot is cloneable when it has the marker or its
+mode is `shares` or `borrows+shares`. The source checker computes cloneability
+flags on local bindings using the continuation-calculus rules. A capture
+shape or invocation-frame shape is cloneable when it has no
+`borrows+mutates` slot and every `mutates` slot is cloneable. As at the
+continuation level, payload types do not determine cloneability: a marker or
+flag is an obligation on the stored target.
 
-Every method name `M` determines one invocation-frame shape. Its slots, in
-order, are `ret`, `self`, and the declared parameters, with the modes and
-lender links of the method signature. A method frame's symbol is `M`. The
-compiler generates one implementation case `case M.self is C` for each object
-`C` declaring `M`.
+Every distinct `(M, signature)` pair determines one method symbol and one
+invocation-frame shape. Its slots, in order, are `ret`, `self`, and the
+declared parameters, with the modes and lender links of the method signature.
+A method frame's symbol is that method symbol. The compiler generates one
+implementation case `case m.self is C` for each object `C` declaring a method
+with that signature, where `m` is the method symbol.
 
 The return continuation pointed to by `ret` is a compiler-generated node. Its
 captures include the live source bindings at the call site and any persistent
@@ -246,8 +278,8 @@ continuation calculus.
 
 - An **object value** is a node whose symbol is an object name `C` and whose
   slots realize the capture shape of `C`.
-- An **invocation frame** is a persistent node whose symbol is a method name
-  `M` and whose slots are the method signature: `ret`, `self`, and the
+- An **invocation frame** is a persistent node whose symbol is a method
+  symbol and whose slots are the method signature: `ret`, `self`, and the
   parameters. It exists to enter the method, and after a pivot it becomes the
   active mutator. Its `ret` slot points persistently to a return-continuation
   node.
@@ -277,25 +309,33 @@ analysis over unsequenced expression trees is needed.
 
 For a `let`, the initialiser is evaluated completely before the body is
 checked in the extended context. For an object construction
-`C(e₁, ..., eₙ)`, the operands are evaluated in listed order; at construction
-the resulting bindings must identify a disjoint union of whole capture trees,
-so a loan capture is not moved without its lender. The selected trees move
-into the fresh object node as one composite step.
+`C(e₁, ..., eₙ)`, the operands are evaluated in listed order; at
+construction the resulting bindings must identify a disjoint union of whole
+capture trees, so a loan capture is not moved without its lender. The selected
+trees move into the fresh object node as one composite step.
 
-For a method call `e₀.M(e₁, ..., eₙ)`, evaluate the receiver `e₀` first,
-then the arguments `e₁, ..., eₙ` from left to right, preserving the bindings
-needed for the call. Generated intermediate continuations retain the receiver
-and every already evaluated argument with their exact modes and lending
-relations. A later argument that conflicts with one of those retained values
-is rejected while that intermediate continuation is checked. Only after all
-operands have succeeded does the compiler build the return continuation and
-persistent method frame, pivot into the frame, and dispatch with a jump. No
-temporary binding is silently duplicated or cloned for dispatch.
+For a method call `e₀.M(e₁, ..., eₙ)`, the compiler selects the method
+symbol from the receiver's known object symbol, then evaluation proceeds
+receiver
+`e₀` first, followed by the arguments `e₁, ..., eₙ` from left to right,
+preserving the bindings needed for the call. Generated intermediate
+continuations retain the receiver and every already evaluated argument with
+their exact modes and lending relations. A later argument that conflicts with
+one of those retained values is rejected while that intermediate continuation
+is checked. Only after all operands have succeeded does the compiler build the
+return continuation and persistent method frame, pivot into the frame, and
+dispatch with a jump. No temporary binding is silently duplicated or cloned
+for dispatch.
 
 For `match e as x`, evaluate `e` once and bind `x` to the resulting object
 without changing its mode or identity. Inspect the object symbol and enter
 the matching arm. The arm accesses capture slots through `x.name`; it does
 not clone the object or move its captures into separate binders.
+
+For `guess x is C; term`, the compiler emits a symbol observation on the
+existing binding `x`, whose symbol is not already known; it creates no edge
+and changes no mode, lender, or identity. On success, the rest of the term is
+checked with `x` known to have symbol `C`; failure gets stuck.
 
 ### Slot swaps
 
@@ -330,10 +370,11 @@ pointer operations and does not depend on the size of the containing object.
 ### Calls and returns
 
 At a call of method `M` with signature `(self : μ_s, p₁ : μ₁, ...,
-pₙ : μₙ)` and return mode `ρ`, the compiler gives the call-frame shape the
-method's name `M` and produces the equivalent shape
+pₙ : μₙ) : ρ`, let `m` be the method symbol for that `(M, signature)`
+pair. The compiler gives the call-frame shape the symbol `m` and produces the
+equivalent shape
 
-    shape M {
+    shape m {
         ret  : mutates;
         self : μ_s;
         p₁   : μ₁;
@@ -360,12 +401,12 @@ cloned.
 The compiler pivots explicitly into the invocation frame and drops the unused
 reverse binding. Its slots become the new bindings `ret`, `self`, and the
 parameters, while the target of `self` remains the receiver object with exactly
-the mode declared by the method. A following `jump M.self` annotates the
-frame with `M` and dispatches on the receiver's object symbol `C`, selecting
-the case `case M.self is C` compiled from object `C`'s method `M`. The method
-body may refer to `self`, its parameters, and `self.name` capture selections
-with exactly the declared modes. Method dispatch never clones or replaces the
-receiver.
+the mode declared by the method. A following `jump m.self` annotates the
+frame with `m` and dispatches on the receiver's object symbol `C`, selecting
+the case `case m.self is C` compiled from object `C`'s implementation of that
+signature. The method body may refer to `self`, its parameters, and
+`self.name` capture selections with exactly the declared modes. Method
+dispatch never clones or replaces the receiver.
 
 On `return e`, the compiler constructs a return frame containing the result
 and the return continuation. The frame's selector slot points to the return
@@ -376,10 +417,15 @@ return continuation while preserving the result's node identity and mode.
 The return continuation is always uniquely owned: `ret : mutates` makes it
 the target of the only persistent incoming edge by H2, H1 and H3 preclude
 loans to it from other nodes, and the leaf rule requires any local loan
-supported by `ret` to be discarded before `ret` is used. Its slot trees can
-therefore be unpacked and combined with the result before entering the
-caller's continuation frame. The exact normal form for this lowering is
-still open.
+supported by `ret` to be discarded before `ret` is used. The selected case is
+expected to pivot through the selector binding into the return continuation,
+making the continuation the new mutator and exposing its captures as
+bindings. The return value remains in the old return-frame node, reachable
+through the fresh reverse binding. The case must make that value available
+in the resumed caller context while preserving its node identity and mode.
+The continuation calculus may need an additional operation to bring the
+return value into a slot of the new mutator; the exact normal form is still
+open.
 
 ## Compilation sketch
 
@@ -400,8 +446,9 @@ compiler-generated continuations have the following roles:
 - **Case continuation:** stand for the branches of a `match`, selecting the
   object symbol before any destructive step while preserving the discriminant.
 - **Method case:** compiles the body of a declared method into
-  `case M.self is C`, with `self` and the parameters bound by the method
-  signature and capture access lowered to ordinary dereferences.
+  `case m.self is C`, where `m` is the method symbol, with `self` and the
+  parameters bound by the method signature and capture access lowered to
+  ordinary dereferences.
 - **Top-level halt continuation:** the final consumer of the program result.
 
 The compilation is structured as follows:
@@ -409,24 +456,26 @@ The compilation is structured as follows:
 1. Resolve every source mode and lender to a slot of a continuation shape or
    to a binding in the current Δ. A method's `ret` lender resolves to the
    invocation frame's `ret` slot.
-2. Give each object declaration `C` its capture shape, each method name `M` its
-   method-frame shape, and each effectful expression the generated
-   continuations needed to evaluate operands left to right and retain their
-   intermediate results.
+2. Give each object declaration `C` its capture shape, each distinct
+   `(M, signature)` pair its method symbol and invocation-frame shape, and
+   each effectful expression the generated continuations needed to evaluate
+   operands left to right and retain their intermediate results.
 3. Compile object construction as a composite step that moves whole capture
    trees into a fresh node of symbol `C` and discards temporary access loans.
 4. Compile `swap e₀ at s with e₁` by evaluating the receiver and replacement
    in that order, checking the resulting leaf bindings, emitting the atomic
    continuation-level `swap`, and continuing with the displaced value.
 5. Compile method calls by evaluating receiver and arguments, constructing the
-   return continuation and a persistent frame of symbol `M`, pivoting into the
-   frame, disposing the unused reverse binding, and executing
-   `jump M.self`. The receiver is retained with its declared mode and is never
-   cloned merely for dispatch.
+   return continuation and a persistent frame of the selected method symbol,
+   pivoting into the frame, disposing the unused reverse binding, and
+   executing `jump m.self`. The receiver is retained with its declared mode
+   and is never cloned merely for dispatch.
 6. Compile `match` by preserving the discriminant, dispatching on its object
    symbol, and lowering each arm's `x.name` access to dereferences of the
    preserved object.
-7. Dispose of the remaining bindings in each command by the continuation
+7. Compile `guess x is C; term` to a continuation-level symbol observation on
+   `x` and compile `term` with `x` annotated `@ C`.
+8. Dispose of the remaining bindings in each command by the continuation
    calculus cleanup procedure before jumping to the next continuation.
 
 ## Mode-checking goals
@@ -443,9 +492,10 @@ The source-mode checker must establish all of the following:
    `borrows` and `borrows+shares`, and through the explicit `clone` or `share`
    operations where required.
 4. Object construction moves a disjoint union of whole capture trees. A
-   method call constructs exactly the declared frame with a persistent `ret`
-   slot, `self`, and the parameters; a `match` binds its discriminant without
-   cloning or moving captures. A swap requires a leaf `borrows+mutates`
+   method call requires a known receiver signature and constructs exactly the
+   corresponding method-symbol frame with a persistent `ret` slot, `self`,
+   and the parameters; a `match` binds its discriminant without cloning or
+   moving captures. A swap requires a leaf `borrows+mutates`
    receiver with a known object symbol, a persistent leaf slot of that
    object's capture shape, and a leaf replacement of the slot's mode; it
    consumes the replacement, returns the displaced value, and leaves the
@@ -454,10 +504,10 @@ The source-mode checker must establish all of the following:
 5. Every operation whose heap primitive requires a leaf, mutably-clear target,
    or cloneable value has that requirement checked statically, using known
    symbol shapes where target structure is needed. Only the symbol check in
-   an explicit guess and the case lookup at a jump remain run-time checks; a
-   failed method lookup or unmatched object arm gets stuck. In particular,
-   sequencing continuations check every operand result and loan conflict
-   before the next side-effect is evaluated.
+   a source `guess` and the case lookup at a jump remain run-time checks; a
+   failed guess, method lookup, or unmatched object case gets stuck. In
+   particular, sequencing continuations check every operand result and loan
+   conflict before the next side-effect is evaluated.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants, including I1–I3.
 
@@ -465,9 +515,10 @@ The source-mode checker must establish all of the following:
 
 The first proof obligation is a **compilation correspondence**: a well-moded
 source term and context compile to a continuation command and Δ such that heap
-realizations preserve object symbols, capture slots, method-frame shapes,
-modes, lenders, cloneability flags, and left-to-right intermediate binding
-contexts. The second is **mode-checker soundness**: every source reduction
+realizations preserve object symbols, capture slots, method symbols and frame
+shapes, modes, lenders, cloneability flags, known-symbol annotations, and
+left-to-right intermediate binding contexts. The second is
+**mode-checker soundness**: every source reduction
 step, including each sequenced effect and swap, corresponds to a sequence of
 permitted continuation steps and preserves the continuation invariants. The
 third is **allocation and cleanup safety**: composite operations, including
@@ -476,21 +527,14 @@ after their source-side preconditions have been checked.
 
 ## Open questions
 
-- Should method signatures be declared explicitly once for a method name, or
-  merely checked for agreement across object declarations? How should a future
-  type checker represent method availability and match exhaustiveness?
-- Should a future type checker supply known object symbols for capture access
-  and `swap` through parameters of unknown object type, or should those uses
-  require an explicit `match` dispatch?
-- Which primitive ownership operations (`clone`, `drop`, `fix`, `share`,
-  `borrow`, mutation) should be surface syntax and which should be library
-  functions?
-- Should the first core include recursion through a `let rec` or a designated
-  recursive-method declaration?
+- How should a future type checker resolve a source method name to one of its
+  method symbols, and how should it represent method availability and match
+  exhaustiveness?
+- Which symbol facts should a future type checker infer, so that explicit
+  `guess` operations can be eliminated or reduced?
 - How should ground values, arithmetic, and payload types be introduced
   without disturbing the explicit mode and lender discipline?
-- Which cloneability annotations must be written at source level and which
-  can be computed by the source checker?
-- What is the normal form for a return case, jumped to with the uniquely owned
-  return continuation as selector, to combine that continuation's captures
-  with the returned value without cloning either?
+- What is the normal form for a return case that pivots into the uniquely
+  owned return continuation: does the continuation calculus need an operation
+  to bring the return value from the old return-frame node into a slot of the
+  new mutator?

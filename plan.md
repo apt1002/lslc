@@ -29,8 +29,8 @@ Repository layout:
 - [done] Add an atomic persistent-slot `swap` expressed through whole-tree
   `take` and `give`, with preservation proofs; see `docs/continuations.md`.
 - [open] Settle the lowering of ordinary method calls and returns to
-  invocation frames, including dispatch on receiver objects, especially
-  recovering a continuation's captures when it is shared or borrowed; see
+  invocation frames, especially pivoting into the return continuation and
+  bringing the return value into a slot of the new mutator; see
   `docs/lambda-calculus.md`.
 - [todo] Turn the witness's illustrative ground data into a settled
   presentation of data values and types.
