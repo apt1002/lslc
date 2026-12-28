@@ -26,8 +26,8 @@ Repository layout:
   borrowed; see `docs/lambda-calculus.md`.
 - [todo] Extend the witness's illustrative ground payloads into a settled
   presentation of payload data and types.
-- [todo] Add deferred control features such as user-level mutator switching,
-  coroutines, and generators.
+- [todo] Add multiple active continuation mutators and coroutine/generator
+  scheduling built on `pivot`; see `docs/continuations.md`.
 
 ## Lambda calculus
 - [open] Settle and formally specify the source syntax and mode-checking

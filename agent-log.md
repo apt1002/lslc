@@ -528,3 +528,27 @@
   shape-dependent dereference and `%Leaf` before reading and writing. Updated
   the lambda-calculus mode-checking goal and removed the obsolete target-node
   guard item from `plan.md`.
+
+### Explicit `pivot` operation
+
+- Added the nonterminal continuation operation `pivot y as z is τ`. Here y
+  is a leaf `mutates` root pointing to the new mutator u, z is a fresh local
+  name for the reverse binding to the old mutator, and τ is assigned as the
+  old mutator's payload symbol when it becomes a node.
+- Required y to carry `@ σ`, so shape(σ) is known statically for u's existing
+  slots. Required Δ\{y} to realize shape(τ) by a mode- and parent-preserving
+  bijection, with flagged bindings for every cloneable slot of τ. Local names
+  and symbol annotations on Δ\{y} are discarded because the old mutator is now
+  a node whose symbol determines its slots.
+- Defined the new context as the `self.s` bindings from shape(σ), using the
+  same parent-first flag rule as case entry, plus `z : mutates @ τ`. Flagged z
+  exactly when τ has a cloneable shape. Choosing a fresh explicit name z
+  avoids collisions with the generated `self.s` bindings.
+- Proved pivot preserves H1–H5 because it is the heap pivot primitive, and
+  preserves shape correspondence, cloneability invariants I1–I3, and the
+  symbol invariant. Since y's annotation and all shape matches are checked
+  statically, pivot cannot fail at run time.
+- Documented that jumps use the heap pivot primitive and immediately free the
+  old mutator, so they need no symbol assignment, whereas the explicit pivot
+  keeps the old mutator as a node. Added a reversible two-pivot example and
+  updated the heap realization, open issues, deferred features, and plan.
