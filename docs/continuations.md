@@ -9,7 +9,11 @@ LSLC between the heap model and the lambda calculus. The overall goals are
 described in [`../README.md`](../README.md). The low-level model is in
 [`heap.md`](heap.md), its recursive clone and drop library is in
 [`clone-drop.md`](clone-drop.md), and the high-level language is described in
-[`lambda-calculus.md`](lambda-calculus.md).
+[`lambda-calculus.md`](lambda-calculus.md). Unless stated otherwise, the
+terminology of [`heap.md`](heap.md) is in scope throughout this document,
+including concepts such as **mutator**, **slot**, **loan**, **forest**, and
+**parent**. These terms are not redefined here; a reader who encounters an
+unfamiliar term should first look in [`heap.md`](heap.md).
 
 Jumps are primitive in this calculus. Ordinary functions, returns, and tail
 calls are not forms of this language; the lambda calculus will compile them
@@ -28,8 +32,7 @@ The static world exists before execution and does not change.
   message symbol, or a data constructor. A later type checker will distinguish
   these uses; the continuation calculus does not.
 - A **shape** belongs to a symbol. It declares the symbol's slots, and for
-  each slot its mode and its parent slot. A shape describes the mode labels
-  and parent links that every node of that symbol has.
+  each slot its mode and its parent slot.
 - A **program** consists of shape declarations and two case tables. A case
   maps a pair of symbols `(κ, μ)` to a command: κ is a code symbol and μ is
   a message symbol. A direct case and an indirect case use separate tables.
@@ -49,8 +52,8 @@ Symbols and shapes are static metadata. They are not heap nodes or pointers.
 Execution takes place in the heap model.
 
 - The **heap graph** contains the current nodes and edges.
-- A **node** is a heap node other than the current mutator. Every node has a
-  payload symbol.
+- A **node** is a heap node other than the current mutator. It has a payload
+  symbol, and its outgoing edges match that symbol's shape.
 - A **pointer** is an edge in the heap graph. Its mode is its edge label.
 - A **binding** is a local name for one edge of the mutator's forest,
   carrying the mode, parent, and cloneability assertion supplied by the
@@ -58,13 +61,6 @@ Execution takes place in the heap model.
 - A **mutator** m is the heap node currently executing. It has a control
   state and an outgoing binding forest Fₘ. Its shape is irrelevant and does
   not determine its slots; its outgoing edges are its bindings.
-
-The mutator's local forest is the changing set of pointers it holds. Before a
-jump, the target node X has symbol τ, so its outgoing edges are the slot forest
-of shape(τ). The jump preserves that forest when X becomes the mutator, giving
-the initial bindings of the selected case. Subsequent instructions may add
-temporary bindings; the mutator's outgoing edges are always given by its
-bindings, not by a shape.
 
 ### Summary
 
