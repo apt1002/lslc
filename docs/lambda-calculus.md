@@ -118,10 +118,12 @@ use the object name `C` as a data tag, while methods use the capture slots
 through `self`.
 
 Each method declaration has an explicit receiver `self`, explicit parameters,
-and a return mode. The return mode is the mode of the value passed to the
-return continuation. A method body does not have a separate capture list: its
-free data must come from `self`, its parameters, or local bindings, and the
-captures of `self` are accessed as `self.name`.
+and a return mode. The return mode must be persistent, either `mutates` or
+`shares`: loans acquired during a call are discharged before the call returns,
+so a loan cannot be a result. The return mode is the mode of the value placed
+in the return continuation's `retval` slot. A method body does not have a
+separate capture list: its free data must come from `self`, its parameters, or
+local bindings, and the captures of `self` are accessed as `self.name`.
 
 The compiler assigns a distinct **method symbol** to every distinct
 `(M, signature)` pair, where `M` is a source method name and the signature is
@@ -226,7 +228,8 @@ The expression forms have the following intended roles:
   displaced value. The receiver must be a leaf `borrows+mutates` binding and
   the replacement a leaf persistent binding of the slot's mode; no clone of
   the receiver or its captures is involved.
-- `return` sends the result to the current return continuation.
+- `return` sends a persistent result to the current return continuation after
+  all call-local loans have been discharged.
 
 `clone`, `drop`, `fix`, `share`, `borrow`, and `swap` are primitive operations
 in this core. `clone` and `drop` could later move into a library built from
@@ -264,12 +267,18 @@ implementation case `case m.self is C` for each object `C` declaring a method
 with that signature, where `m` is the method symbol.
 
 The return continuation pointed to by `ret` is a compiler-generated node. Its
-captures include the live source bindings at the call site and any persistent
-trees needed to support loan slots of the invocation frame. This is what
-makes a method-signature slot such as `self : borrows+mutates` well formed:
-the omitted lender is `ret`, and the supporting persistent path starts at
-`ret` and continues inside the return continuation to the receiver's
-persistent tree.
+shape appends a persistent leaf slot `retval` of the method's return mode to
+captures for the live source bindings at the call site and any persistent
+trees needed to support loan slots of the invocation frame. The call site
+initialises `retval` with a fresh cloneable nullary `%Unset` placeholder,
+changed with `fix` first when the return mode is `shares`; source code never
+observes the placeholder. Each call-site continuation receives its own symbol,
+consistent with its shape and resumption code, so a method's return jump can
+select the compiled continuation case. This is what makes a
+method-signature slot such as
+`self : borrows+mutates` well formed: the omitted lender is `ret`, and the
+supporting persistent path starts at `ret` and continues inside the return
+continuation to the receiver's persistent tree.
 
 ## Dynamic world
 
@@ -283,10 +292,6 @@ continuation calculus.
   parameters. It exists to enter the method, and after a pivot it becomes the
   active mutator. Its `ret` slot points persistently to a return-continuation
   node.
-- A **return frame** is a compiler-generated node containing the result and
-  the return continuation. Its selector slot points to the return
-  continuation and never to the result. Each distinct frame shape receives
-  its own symbol so that continuation shape declarations remain unambiguous.
 - A **ground computation** is deferred; the first version has no scalar
   payloads or built-in arithmetic.
 
@@ -408,24 +413,34 @@ signature. The method body may refer to `self`, its parameters, and
 `self.name` capture selections with exactly the declared modes. Method
 dispatch never clones or replaces the receiver.
 
-On `return e`, the compiler constructs a return frame containing the result
-and the return continuation. The frame's selector slot points to the return
-continuation, never to the result; the result occupies a separate slot. A
-jump on that selector therefore dispatches on the return continuation's
-symbol. The selected return case must recover the captures of the original
-return continuation while preserving the result's node identity and mode.
-The return continuation is always uniquely owned: `ret : mutates` makes it
-the target of the only persistent incoming edge by H2, H1 and H3 preclude
-loans to it from other nodes, and the leaf rule requires any local loan
-supported by `ret` to be discarded before `ret` is used. The selected case is
-expected to pivot through the selector binding into the return continuation,
-making the continuation the new mutator and exposing its captures as
-bindings. The return value remains in the old return-frame node, reachable
-through the fresh reverse binding. The case must make that value available
-in the resumed caller context while preserving its node identity and mode.
-The continuation calculus may need an additional operation to bring the
-return value into a slot of the new mutator; the exact normal form is still
-open.
+On `return e`, the compiler first evaluates `e` to a leaf persistent binding
+of the method's return mode `ρ`, then discards or drops every other method
+binding, including all loans supported by `ret`. This leaves only `ret` and
+the result, so in particular `ret` is a leaf. It then emits
+`jump %Return_m.ret`, where `%Return_m` is a compiler-generated shape whose
+slots are `ret : mutates` and `result : ρ`, using the realization that names
+the result `result`. The jump dispatches on the return continuation's symbol
+and annotates `ret` with that symbol.
+
+For each call site, the compiler generates a case for this jump. After the
+jump, the case executes `borrow borrows+mutates from ret`, obtaining an output
+loan `out` to the return continuation that inherits `ret`'s symbol annotation,
+and then executes `swap out at retval with result`. Because the annotation is
+known, the shape check and swap are statically checked. The swap stores the
+result in the caller's `retval` slot and returns the `%Unset` placeholder; the
+case drops the placeholder and discards `out`. It then pivots through `ret`
+into the return continuation, using a compiler-generated empty shape for the
+old method frame, drops the fresh reverse binding, and continues with the call
+site's continuation. The continuation's captures and `retval` are now bindings
+of the new mutator, and the result has retained its node identity and mode.
+
+The return continuation is always uniquely owned: `ret : mutates` makes it the
+target of the only persistent incoming edge by H2, H1 and H3 preclude loans to
+it from other nodes, and the leaf rule requires any local loan supported by
+`ret` to be discarded before `ret` is used. Creating `out` only after that
+cleanup makes it the sole mutable loan to the continuation during the swap.
+The dedicated `retval` slot is a persistent leaf and is not the lender of any
+continuation capture, so the swap changes no caller capture or loan support.
 
 ## Compilation sketch
 
@@ -442,7 +457,9 @@ compiler-generated continuations have the following roles:
   the method frame.
 - **Return continuation:** stand for the continuation of a method call. It
   captures the live source bindings at the call site, including the persistent
-  trees that support loan slots of the method frame.
+  trees that support loan slots of the method frame, and carries a persistent
+  `retval` slot initially holding an `%Unset` placeholder. Its symbol selects
+  the call-site resumption case for the return jump.
 - **Case continuation:** stand for the branches of a `match`, selecting the
   object symbol before any destructive step while preserving the discriminant.
 - **Method case:** compiles the body of a declared method into
@@ -466,16 +483,21 @@ The compilation is structured as follows:
    in that order, checking the resulting leaf bindings, emitting the atomic
    continuation-level `swap`, and continuing with the displaced value.
 5. Compile method calls by evaluating receiver and arguments, constructing the
-   return continuation and a persistent frame of the selected method symbol,
-   pivoting into the frame, disposing the unused reverse binding, and
-   executing `jump m.self`. The receiver is retained with its declared mode
-   and is never cloned merely for dispatch.
-6. Compile `match` by preserving the discriminant, dispatching on its object
+   return continuation with its `retval` placeholder and a persistent frame of
+   the selected method symbol, pivoting into the frame, disposing the unused
+   reverse binding, and executing `jump m.self`. The receiver is retained with
+   its declared mode and is never cloned merely for dispatch.
+6. Compile `return e` by evaluating `e` to a persistent leaf, cleaning up every
+   other method binding, emitting `jump %Return_m.ret`, and in the selected
+   call-site case borrowing `ret` as `borrows+mutates`, swapping the result
+   into `retval`, dropping the placeholder and loan, and pivoting into the
+   return continuation.
+7. Compile `match` by preserving the discriminant, dispatching on its object
    symbol, and lowering each arm's `x.name` access to dereferences of the
    preserved object.
-7. Compile `guess x is C; term` to a continuation-level symbol observation on
+8. Compile `guess x is C; term` to a continuation-level symbol observation on
    `x` and compile `term` with `x` annotated `@ C`.
-8. Dispose of the remaining bindings in each command by the continuation
+9. Dispose of the remaining bindings in each command by the continuation
    calculus cleanup procedure before jumping to the next continuation.
 
 ## Mode-checking goals
@@ -487,20 +509,26 @@ The source-mode checker must establish all of the following:
    with its declaration and satisfies the heap lender rules.
 2. Every loan capture is supported within its object by its declared lender
    tree. Every loan in a method signature is supported by `ret` or an earlier
-   frame slot, and no loan outlives its supporting persistent tree.
+   frame slot, and no loan outlives its supporting persistent tree. Every
+   method return is persistent and discharges all call-local loans before the
+   return jump.
 3. Affine bindings are consumed at most once. Copying is permitted only for
    `borrows` and `borrows+shares`, and through the explicit `clone` or `share`
    operations where required.
 4. Object construction moves a disjoint union of whole capture trees. A
    method call requires a known receiver signature and constructs exactly the
    corresponding method-symbol frame with a persistent `ret` slot, `self`,
-   and the parameters; a `match` binds its discriminant without cloning or
-   moving captures. A swap requires a leaf `borrows+mutates`
-   receiver with a known object symbol, a persistent leaf slot of that
-   object's capture shape, and a leaf replacement of the slot's mode; it
+   and the parameters, together with a return continuation whose persistent
+   `retval` slot of the return mode holds an `%Unset` placeholder; a `match`
+   binds its discriminant without cloning or moving captures. A swap requires
+   a leaf `borrows+mutates` receiver with a known object symbol, a persistent
+   leaf slot of that object's capture shape, and a leaf replacement of the
+   slot's mode; it
    consumes the replacement, returns the displaced value, and leaves the
    receiver binding usable. Retaining a shared or borrowed value does not
-   require ownership of that value.
+   require ownership of that value. A return case swaps the persistent result
+   only into the return continuation's persistent leaf `retval` slot, using a
+   `borrows+mutates` loan derived from `ret` after the return jump.
 5. Every operation whose heap primitive requires a leaf, mutably-clear target,
    or cloneable value has that requirement checked statically, using known
    symbol shapes where target structure is needed. Only the symbol check in
@@ -517,13 +545,17 @@ The first proof obligation is a **compilation correspondence**: a well-moded
 source term and context compile to a continuation command and Δ such that heap
 realizations preserve object symbols, capture slots, method symbols and frame
 shapes, modes, lenders, cloneability flags, known-symbol annotations, and
-left-to-right intermediate binding contexts. The second is
+left-to-right intermediate binding contexts, including the `retval`
+placeholder and final result. The second is
 **mode-checker soundness**: every source reduction
 step, including each sequenced effect and swap, corresponds to a sequence of
 permitted continuation steps and preserves the continuation invariants. The
 third is **allocation and cleanup safety**: composite operations, including
-object construction, method-frame construction, and slot swaps, cannot fail
-after their source-side preconditions have been checked.
+object construction, method-frame and return-continuation construction, return
+swaps, and slot swaps, cannot fail after their source-side preconditions have
+been checked. In particular, a return jump annotates `ret`, the derived output
+loan inherits that annotation, and the subsequent swap and pivot need no
+additional run-time shape check.
 
 ## Open questions
 
@@ -534,7 +566,5 @@ after their source-side preconditions have been checked.
   `guess` operations can be eliminated or reduced?
 - How should ground values, arithmetic, and payload types be introduced
   without disturbing the explicit mode and lender discipline?
-- What is the normal form for a return case that pivots into the uniquely
-  owned return continuation: does the continuation calculus need an operation
-  to bring the return value from the old return-frame node into a slot of the
-  new mutator?
+- Can return lowering be simplified further while retaining the same ownership
+  and borrowing guarantees?

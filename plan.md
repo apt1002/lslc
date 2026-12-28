@@ -28,10 +28,11 @@ Repository layout:
   control-flow shapes; see `docs/continuations.md`.
 - [done] Add an atomic persistent-slot `swap` expressed through whole-tree
   `take` and `give`, with preservation proofs; see `docs/continuations.md`.
-- [open] Settle the lowering of ordinary method calls and returns to
-  invocation frames, especially pivoting into the return continuation and
-  bringing the return value into a slot of the new mutator; see
+- [done] Settle method-call and return lowering using invocation frames and a
+  persistent `retval` slot on each return continuation; see
   `docs/lambda-calculus.md`.
+- [todo] Revisit return lowering if a simpler protocol than the persistent
+  `retval` slot emerges; see `docs/lambda-calculus.md`.
 - [todo] Turn the witness's illustrative ground data into a settled
   presentation of data values and types.
 - [todo] Add multiple active continuation mutators and coroutine/generator
@@ -41,8 +42,8 @@ Repository layout:
 - [open] Settle and formally specify the mode-checking judgements for the
   object-and-method core, including left-to-right effect sequencing and slot
   swaps; see `docs/lambda-calculus.md`.
-- [todo] Define source execution semantics and the compilation of method
-  calls, returns, and generated continuations into the continuation calculus.
+- [todo] Define source execution semantics and complete the compilation of
+  generated continuations into the continuation calculus.
 - [todo] Prove compilation correspondence and mode-checker soundness.
 
 ## Later

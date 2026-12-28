@@ -737,3 +737,25 @@
   operands with exact modes and lenders. A later effect that would conflict
   with a retained binding is rejected in the intermediate continuation
   context rather than by separate alias analysis.
+
+### Return value slot
+
+- Removed the compiler-generated return-frame concept from the lambda
+  calculus. Each call-site return continuation now has a persistent leaf slot
+  `retval` whose mode is the method's return mode, initialised with a fresh
+  `%Unset` placeholder (fixed to `shares` first when required).
+- Restricted source method return modes to the persistent modes `mutates` and
+  `shares`. Loans acquired during a call are call-local and must be discharged
+  before the return jump.
+- Lowered `return` by evaluating the result, cleaning up every other method
+  binding so that `ret` is a leaf, and jumping on `ret` with a generated
+  shape containing `ret` and `result`. The call-site case then borrows `ret`
+  as `borrows+mutates`, swaps the result into `retval` (displacing and dropping
+  the placeholder), discards the output loan, pivots into the continuation,
+  drops the reverse frame binding, and continues with the caller's resumption
+  case. The returned node retains its identity and mode.
+- Considered an inverse-of-construction `explode` operation for return
+  lowering, but deferred it. The `retval` slot uses only existing continuation
+  primitives and avoids adding a destructive node operation solely for
+  returns; return lowering remains noted as something to revisit if a simpler
+  protocol emerges.
