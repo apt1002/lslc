@@ -573,7 +573,11 @@ def apply_op(
                 )
         else:
             raise ContinuationError("deref: invalid loan mode")
-        flag = source.cloneable or op.kind is ModeKind.BORROWS_SHARES
+        flag = (
+            source.cloneable
+            or slot.cloneable
+            or op.kind is ModeKind.BORROWS_SHARES
+        )
         new[op.result] = Binding(Mode(op.kind, op.source), None, flag)
     elif isinstance(op, CloneOp):
         _require_fresh(new, op.result)

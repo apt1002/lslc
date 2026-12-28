@@ -44,7 +44,7 @@ class Token:
     column: int
 
 
-_PUNCTUATION = set("(){}[];,:.")
+_PUNCTUATION = set("(){}[];:,=.")
 _RESERVED = {
     "object",
     "fn",
@@ -195,7 +195,10 @@ class Parser:
         if kind.is_persistent:
             return Mode(kind)
         if self.accept_text("from"):
-            lender = self.expect_ident()
+            if self.accept_text("self"):
+                lender = "self"
+            else:
+                lender = self.expect_ident()
             return Mode(kind, lender)
         if allow_omitted_lender:
             return Mode(kind)
@@ -341,7 +344,7 @@ class Parser:
                 raise self.error(f"unknown loan mode {kind_word!r}") from exc
             if not kind.is_loan:
                 raise self.error("'borrow' requires a loan mode")
-            self.accept_text("from")
+            self.expect_text("from")
             return Borrow(kind, self.parse_expr())
         if self.peek_text("swap"):
             self.expect_word("swap")
