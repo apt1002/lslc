@@ -26,7 +26,8 @@ continuation.
 
 1. **No mode or lender inference.** Every source binding, capture slot, method
    receiver, method parameter, and invocation-frame slot states its mode. A
-   loan mode also states its lender binding.
+   loan mode also states its lender, except that borrowing from the invocation
+   frame's return continuation is written by omitting the `from` clause.
 2. **Objects unify data and code.** An object declaration `object C (...)` has
    explicit capture slots and named methods. An object value is a heap node
    whose symbol is `C` and whose slots are its captures.
@@ -59,15 +60,23 @@ A mode annotation is one of
     borrows+shares from x
 
 The first two modes are persistent and have no lender. The final three are
-loans whose lender is the binding `x`. A binder is written `x : μ`.
+loans whose lender is the binding `x`. A binder is written `x : μ`. Within a
+method signature, the `from x` clause may be omitted for a loan; the omitted
+lender is the invocation frame's compiler-generated return-continuation slot,
+called `ret` in this document. Thus `borrows`, `borrows+mutates`, and
+`borrows+shares` in a method signature have that implicit lender. Elsewhere a
+loan mode must name its lender explicitly.
 
 In an object's capture list, a loan's lender must be an earlier capture slot in
 the same list. In a method signature, the implicit invocation-frame order is
-`ret : mutates`, then `self`, then the declared parameters. A loan's lender in
-a method signature therefore names `ret` or an earlier method parameter. In
-particular `self` may borrow from `ret`, and a later parameter may borrow from
-`ret`, `self`, or an earlier parameter. The reserved name `ret` is available
-for lender annotations but is not a source expression.
+`ret : mutates`, then `self`, then the declared parameters. A loan's lender
+is therefore the implicit return-continuation slot or an earlier method
+parameter. In particular `self` may borrow from the return continuation by
+omitting `from`; a later parameter may do the same, or borrow from `self` or
+an earlier parameter by writing `from x`. Here `ret` is explanatory notation
+for the return-continuation slot, not a reserved source identifier. A user
+binder may be named `ret`; an explicit `from ret` then names that user binder,
+while omitting `from` always means the implicit return-continuation slot.
 
 A local binding's lender may be any earlier binding in scope.
 
@@ -80,17 +89,17 @@ loan in the context; a persistent binding contributes a persistent edge.
 An object declaration has the form
 
     object C ( capture-decl; ... ) {
-        fn M ( self : mode , parameter-decl; ... ) : mode { term }
+        fn M ( self : mode , parameter-decl, ... ) : mode { term }
         ...
     }
 
 Here `C` is an object name, `M` is a method name, and each `capture-decl` and
-`parameter-decl` is a binder. The comma after `self` separates the receiver
-from the ordinary parameters. For example, a schematic declaration is
+`parameter-decl` is a binder. The receiver `self` and ordinary parameters are
+separated by commas. For example, a schematic declaration is
 
     object C ( field : mutates; view : borrows from field ) {
-        fn method(self : borrows from ret,
-                  x : mutates;
+        fn method(self : borrows,
+                  x : mutates,
                   y : borrows from x) : mutates { ... }
     }
 
@@ -136,7 +145,7 @@ The initial concrete grammar is
              }
 
     method-decl ::= fn M ( self : mode ,
-                           parameter-decl; ... ) : mode { term }
+                           parameter-decl , ... ) : mode { term }
 
     term ::= let x : mode = expr ; term
            | return expr
@@ -211,9 +220,10 @@ compiler generates one implementation case `case M.self is C` for each object
 The return continuation pointed to by `ret` is a compiler-generated node. Its
 captures include the live source bindings at the call site and any persistent
 trees needed to support loan slots of the invocation frame. This is what
-makes a slot such as `self : borrows+mutates from ret` well formed: the
-supporting persistent path starts at `ret` and continues inside the return
-continuation to the receiver's persistent tree.
+makes a method-signature slot such as `self : borrows+mutates` well formed:
+the omitted lender is `ret`, and the supporting persistent path starts at
+`ret` and continues inside the return continuation to the receiver's
+persistent tree.
 
 ## Dynamic world
 
@@ -260,7 +270,7 @@ not clone the object or move its captures into separate binders.
 
 ### Calls and returns
 
-At a call of method `M` with signature `(self : μ_s, p₁ : μ₁; ...;
+At a call of method `M` with signature `(self : μ_s, p₁ : μ₁, ...,
 pₙ : μₙ)` and return mode `ρ`, the compiler gives the call-frame shape the
 method's name `M` and produces the equivalent shape
 
@@ -274,9 +284,11 @@ method's name `M` and produces the equivalent shape
 
 where `ret` points persistently to the compiler-generated return
 continuation. The slots after `ret` are the method parameters, including
-`self`. Any of those slots may borrow from `ret` or from an earlier slot, as
-declared by the method signature. Because the lender order is `ret`, `self`,
-`p₁`, ..., every loan has a statically known earlier lender.
+`self`. Any omitted lender in the source signature has been resolved to
+`ret`; an explicit lender names an earlier slot. Thus any of those slots may
+borrow from `ret` or from an earlier slot, as declared by the method
+signature. Because the lender order is `ret`, `self`, `p₁`, ..., every loan
+has a statically known earlier lender.
 
 Before the pivot, the source-level call must supply a receiver and arguments
 compatible with those slot modes. Persistent slots are moved or shared into

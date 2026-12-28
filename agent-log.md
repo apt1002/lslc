@@ -707,3 +707,10 @@
 - Carried the object model through dynamic values, evaluation order, call and
   return lowering, compilation, mode-checking goals, and proof obligations,
   and updated `plan.md` accordingly.
+- Changed method parameter lists to comma separation throughout the concrete
+  syntax. A loan mode in a method signature now borrows from `ret` by
+  omitting its `from <lender>` clause; explicit `from` clauses name another
+  earlier slot, and loans outside method signatures still name their lenders
+  explicitly. Clarified that `ret` is explanatory notation rather than a
+  reserved identifier: user binders may be called `ret`, and `from ret` names
+  that user binder.
