@@ -252,8 +252,9 @@ continuation calculus.
   active mutator. Its `ret` slot points persistently to a return-continuation
   node.
 - A **return frame** is a compiler-generated node containing the result and
-  the continuation context. Each distinct frame shape receives its own symbol
-  so that continuation shape declarations remain unambiguous.
+  the return continuation. Its selector slot points to the return
+  continuation and never to the result. Each distinct frame shape receives
+  its own symbol so that continuation shape declarations remain unambiguous.
 - A **ground computation** is deferred; the first version has no scalar
   payloads or built-in arithmetic.
 
@@ -367,14 +368,18 @@ with exactly the declared modes. Method dispatch never clones or replaces the
 receiver.
 
 On `return e`, the compiler constructs a return frame containing the result
-and the return-continuation context, with a selector slot for the result or
-for the retained continuation. The selected return case must recover the
-captures of the original return continuation while preserving the result's
-node identity and mode. If the continuation is uniquely owned, its slot trees
-can be unpacked and combined with the result before frame entry. If it is
-shared or borrowed, it can be retained as a frame slot and its captures
-reached through ordinary dereferences. The exact normal form for this
-lowering is still open.
+and the return continuation. The frame's selector slot points to the return
+continuation, never to the result; the result occupies a separate slot. A
+jump on that selector therefore dispatches on the return continuation's
+symbol. The selected return case must recover the captures of the original
+return continuation while preserving the result's node identity and mode.
+The return continuation is always uniquely owned: `ret : mutates` makes it
+the target of the only persistent incoming edge by H2, H1 and H3 preclude
+loans to it from other nodes, and the leaf rule requires any local loan
+supported by `ret` to be discarded before `ret` is used. Its slot trees can
+therefore be unpacked and combined with the result before entering the
+caller's continuation frame. The exact normal form for this lowering is
+still open.
 
 ## Compilation sketch
 
@@ -486,6 +491,6 @@ after their source-side preconditions have been checked.
   without disturbing the explicit mode and lender discipline?
 - Which cloneability annotations must be written at source level and which
   can be computed by the source checker?
-- What is the normal form for return frames when the continuation is uniquely
-  owned, shared, or borrowed, so that its captures and the returned value can
-  be combined without cloning either?
+- What is the normal form for a return case, jumped to with the uniquely owned
+  return continuation as selector, to combine that continuation's captures
+  with the returned value without cloning either?
