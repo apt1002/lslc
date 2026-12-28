@@ -254,6 +254,7 @@ class Parser:
         self.expect_word("self")
         self.expect_text(":")
         self_mode = self.parse_mode(allow_omitted_lender=True)
+        self_marker = self.parse_optional_cloneable()
         params: list[ParamDecl] = []
         while self.accept_text(","):
             if self.peek_text(")"):
@@ -276,6 +277,7 @@ class Parser:
             tuple(params),
             ReturnDecl(return_mode, return_marker),
             body,
+            self_marker,
         )
 
     def parse_term(self) -> Term:

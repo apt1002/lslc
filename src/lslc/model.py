@@ -186,6 +186,7 @@ class MethodDecl:
     params: tuple[ParamDecl, ...]
     return_decl: ReturnDecl
     body: Term
+    self_cloneable_marker: bool = False
 
 
 @dataclass(frozen=True)
