@@ -468,3 +468,12 @@
   realizations may still pass through incomplete temporary nodes, but those
   states are internal to an indivisible operation and are not observed by the
   continuation machine.
+
+### Localize jump terminology
+
+- Removed retained operand, selector slot, direct jump, indirect jump, and the
+  dispatch-transition description from the Dynamic world list.
+- Defined direct and indirect jumps, the selector slot, and the retained
+  operand at the start of the Jumps section.
+- Removed the jump-specific Summary row and reworded earlier references so
+  the static language does not depend on terms defined later.

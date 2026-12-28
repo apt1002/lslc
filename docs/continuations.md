@@ -34,8 +34,8 @@ The static world exists before execution and does not change.
   maps a pair of symbols `(κ, μ)` to a command: κ is a code symbol and μ is
   a message symbol. A direct case and an indirect case use separate tables.
   The direct table is consulted when the target node of a jump supplies κ;
-  the indirect table is consulted when the retained operand supplies κ. A
-  symbol may declare at most one of the two tables.
+  the indirect table is consulted when the target of the slot selected by the
+  jump supplies κ. A symbol may declare at most one of the two tables.
 - A **command** is a finite sequence of instructions ending in a jump. It is
   built from node construction, heap primitive operations, and jumps.
 - A **binding context** records the names, modes, and parent names available
@@ -58,20 +58,6 @@ Execution takes place in the heap model.
 - A **mutator** m is the heap node currently executing. It has a control
   state and an outgoing binding forest Fₘ. Its shape is irrelevant and does
   not determine its slots; its outgoing edges are its bindings.
-- The **retained operand** is the target of the selector slot chosen by a
-  jump. It is not disposed by the jump and does not supply the case's slot
-  context.
-- A **selector slot** is one slot of a jump target node whose target is the
-  retained operand.
-- A **direct jump** consumes a leaf `mutates` pointer x from the mutator to a
-  target node X. X's symbol is the code symbol and the selector slot target's
-  symbol is the message symbol.
-- An **indirect jump** consumes the same kind of pointer, but the selector
-  slot target's symbol is the code symbol and X's symbol is the message
-  symbol.
-- After dispatch, both jump forms perform the same transition: pivot into X so
-  that it becomes the mutator, dispose the previous mutator, and retain the
-  selector slot target as an ordinary binding of X.
 
 The mutator's local forest is the changing set of pointers it holds. Before a
 jump, the target node X has symbol τ, so its outgoing edges are the slot forest
@@ -89,7 +75,6 @@ bindings, not by a shape.
 | slot name s | an edge in the node's support forest |
 | program and command | current control state |
 | binding context Δ | named edges of the mutator's forest Fₘ |
-| selector slot target | retained operand node |
 
 No runtime lookup requires a type checker. If the target node has no slot
 named by the jump, or no case exists for the appropriate symbol pair and
@@ -174,21 +159,22 @@ symbol pair cannot occur in both tables.
 A direct case `(κ, μ)` is checked under `shape(κ)`. An indirect case
 `(κ, μ)` is checked under `shape(μ)`. Thus the selected case context is
 always the slot forest of the target node's symbol, never that of the
-retained operand: in direct dispatch the target node supplies κ, while in
-indirect dispatch it supplies μ.
+target of the slot selected by the jump: in direct dispatch the target node
+supplies κ, while in indirect dispatch it supplies μ.
 
-At run time, `jump` selects the direct case for `(τ, σ)`, where τ is the
-target node's symbol and σ is the retained operand's symbol. `indirect_jump`
-selects the indirect case for `(σ, τ)`. There is no static requirement that
-every jump find a case; failure to find one makes execution stuck.
+At run time, `jump x at s` selects the direct case for `(τ, σ)`, where τ is
+the target node's symbol and σ is the symbol of the target of slot s.
+`indirect_jump x at s` selects the indirect case for `(σ, τ)`. There is no
+static requirement that every jump find a case; failure to find one makes
+execution stuck.
 
 Inside a selected case whose target node has symbol τ, the case may refer to
 the slots of shape(τ) as `self.s`. These become the initial bindings of the
-new mutator. The retained operand is one of these slot bindings. Its own slots
-are not unpacked automatically; they remain in its node and are reached
-through ordinary heap operations. This matters in particular for an indirect
-jump, where the retained operand is the code node: its captured fields stay
-in that node and are reached by dereferencing `self.s`.
+new mutator. The target of the selected slot is one of these slot bindings.
+Its own slots are not unpacked automatically; they remain in its node and are
+reached through ordinary heap operations. This matters in particular for
+`indirect_jump x at s`, where that target is the code node: its captured
+fields stay in that node and are reached by dereferencing `self.s`.
 
 ### Commands and bindings
 
@@ -215,11 +201,11 @@ The concrete command grammar is deliberately small:
 
 Here L is an explicit loan mode, s is a slot name, and x and y are local
 names. The last instruction is one of the two jump forms. The binding x names
-the target node; s names its slot whose target is the retained operand.
-`jump` uses the direct case table and `indirect_jump` uses the
-indirect table. There are no expressions, function calls, conditionals, or
-recursion in the primitive syntax. Payload data access is added only for the
-witness below.
+the target node; s names one of that node's slots, whose target supplies one
+of the two symbols. `jump` uses the direct case table and `indirect_jump` uses
+the indirect table. There are no expressions, function calls, conditionals,
+or recursion in the primitive syntax. Payload data access is added only for
+the witness below.
 
 The first form constructs a node of symbol τ. The names yᵢ are
 existing distinct local bindings, one for every slot sᵢ of τ. Their modes
@@ -360,14 +346,16 @@ that is atomic with respect to other mutators.
 
 ### Jumps
 
-Both `jump x at s` and `indirect_jump x at s` require x to be a leaf
-`mutates` root of Fₘ. Let X be the node targeted by x, let τ be its payload
-symbol, and let σ be the payload symbol of the target of slot s of X. The
-target of slot s is the retained operand; the rest of X's slots supply the new
-local context. The mode of the retained operand is the declared mode of slot s
-in shape(τ), and its parent, if it is a loan, is the declared parent slot. In
-particular, the retained operand can be a loan supported by another slot of
-the same target node without any ambiguity about its support path.
+`jump x at s` is a **direct jump**, and `indirect_jump x at s` is an
+**indirect jump**. Both require x to be a leaf `mutates` root of Fₘ. Let X be
+the node targeted by x, let τ be its payload symbol, and let s be its named
+slot. Slot s is the **selector slot**, and its target is the **retained
+operand**; let σ be the retained operand's payload symbol. The rest of X's
+slots supply the new local context. The mode of the retained operand is the
+declared mode of the selector slot in shape(τ), and its parent, if it is a
+loan, is the declared parent slot. In particular, the retained operand can be
+a loan supported by another slot of the same target node without any ambiguity
+about its support path.
 
 A node's payload symbol is immutable metadata. Dispatch observes τ and σ
 before making any heap change. This observation creates no edges and changes
