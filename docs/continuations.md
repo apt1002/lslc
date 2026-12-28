@@ -638,7 +638,7 @@ symbol annotation and ignores the ground component itself. The result n is a
 ground value, not a binding in Δ. These extensions do not change any heap rule
 and, once the checker accepts them, these operations cannot fail at run time.
 
-Define two symbols with shapes:
+Define the tree, run-time path, and control-flow symbols with shapes:
 
     shape %Branch {
         left  : mutates;
@@ -647,93 +647,102 @@ Define two symbols with shapes:
 
     shape %Leaf { }
 
-Suppose the mutator owns a large binary tree through a leaf persistent
-`mutates` binding `r` pointing to the tree's root node. Every `%Branch` node
-has two outgoing `mutates` slots. The tree may contain arbitrarily many nodes
-in subtrees not on the chosen path. If `r`'s symbol is not already known,
-first insert `guess r is %Branch`; otherwise assume `r` is annotated
-`@ %Branch`.
+    shape %LEFT  { tail : mutates; }
+    shape %RIGHT { tail : mutates; }
+    shape %NIL   { }
 
-To update a leaf at a fixed path, for example left, right, left, …, use the
-following fragment before the continuation command's final jump:
-
-    let p₀ = borrow borrows+mutates from r;
-    let p₁ = deref p₀ at left as borrows+mutates;
-    discard p₀;
-    guess p₁ is %Branch;
-    let p₂ = deref p₁ at right as borrows+mutates;
-    discard p₁;
-    guess p₂ is %Branch;
-    let p₃ = deref p₂ at left as borrows+mutates;
-    discard p₂;
-    …                // repeat guess %Branch, deref, and discard to the leaf
-    let pₖ = deref pₖ₋₁ at … as borrows+mutates;
-    discard pₖ₋₁;
-    guess pₖ is %Leaf;
-    let n = read pₖ;
-    write pₖ := n + 1;
-    discard pₖ;
-
-Each intermediate `discard pᵢ` discards a non-leaf loan, so its borrower
-`pᵢ₊₁` is spliced onto `r`. After that discard, Fₘ contains only `r` and
-the single leaf loan `pᵢ₊₁`; while deriving a successor from the current
-leaf, there are at most two loan edges in Fₘ. Each dereference uses the
-current leaf `borrows+mutates` pointer, whose target symbol must be known, and
-checks a selected slot of shape(`%Branch`) that is a leaf `mutates` pointer.
-Each `guess` establishes that annotation; if the tree has a different shape
-at that point, execution gets stuck before the heap changes. The final
-`guess pₖ is %Leaf` enables `read` and `write`. No node is cloned or freed,
-and the subtrees not on the path are never traversed; they remain owned by
-their original nodes. The ground-data update occurs in the existing `%Leaf`
-node.
-
-Discarding the final `pₖ` restores `r` as a leaf. The loan checker accepts
-the fragment: its context has a persistent `mutates` binding and at most one
-leaf `borrows+mutates` borrower, each dereference uses a leaf, each
-intermediate `discard` is permitted on a non-leaf loan and splices its
-borrower, each guess annotates the current target symbol, and the final read
-and write use the leaf `pₖ` annotated `@ %Leaf`. The sequence uses O(k)
-pointer operations and guesses and O(1) live loan pointers, with no saved
-stack of upward tree pointers. This is in contrast to a pure functional
-update, which must retain the path in order to rebuild the tree.
-
-The same jump rule also allows dispatch on a borrowed tree node
-without copying it. For example, extend the shapes with
-
-    shape %Descend {
-        cont  : mutates;
-        at    : borrows+mutates from cont;
-        rest  : mutates;
+    shape %Walk {
+        tree   : mutates;
+        focus  : borrows+mutates from tree;
+        path   : mutates;
+        cursor : borrows from path;
+        cont   : mutates;
     }
 
-    shape %Empty { }
+    shape %Done {
+        tree : mutates;
+        path : mutates;
+        cont : mutates;
+    }
 
-While `pₖ` is a leaf borrower of the owned `mutates` binding `r`, construct
+The symbols `%Walk` and `%Done` are control-flow symbols: they name shapes
+used to organise jumps, and no heap node need be allocated with either
+symbol. A `%LEFT` or `%RIGHT` node has a `mutates` slot `tail`, and `%NIL`
+ends the path list. The path is ordinary run-time data and can be built by
+node construction. For example:
 
-    let d = %Descend { cont = r; at = pₖ; rest = k };
-    pivot d as old is %Empty;
-    drop old;
-    jump %Descend.at;
+    let end = %NIL { };
+    let p₁ = %LEFT { tail = end };
+    let p = %RIGHT { tail = p₁ };
 
-where `k` is the continuation for the rest of the traversal. The tree node's
-symbol σ selects the matching top-level case `case %Descend.at is σ`: a
-`%Branch` tree selects `case %Descend.at is %Branch`, and a `%Leaf` tree
-selects `case %Descend.at is %Leaf`. The construction moves `r` and `k` into
-`d`, leaving `d` as the mutator's only binding, so the old mutator has no
-slots and realizes `shape(%Empty)`. The explicit pivot makes `d` the mutator
-and links the now-empty old mutator through `old`; `drop old` frees it. The
-mutator's bindings now realize `shape(%Descend)`, so `jump %Descend.at` is
-accepted. In the selected case, the original node targeted by `pₖ` is the
-slot binding `at`, with mode `borrows+mutates` and the annotation
-supplied by the case match, `@ %Branch` or `@ %Leaf`. The case can immediately
-inspect or write that node, descend through one of its outgoing `mutates`
-slots, or dispatch on it again. Nodes reached by a later dereference remain
-unannotated and need the explicit guesses shown above. No tree node is copied,
-and the update is made through the same heap node that the original tree owns.
+Suppose the mutator owns a large binary tree through a persistent `mutates`
+binding `r` targeting the tree's root node, owns the path through the
+persistent `mutates` binding `p`, and holds a continuation in `k`. The tree
+may contain arbitrarily many nodes in subtrees not on the chosen path, and
+the path may have any run-time length. Start the walk with two loans and a
+dispatch on the first path node:
 
-This is the intended shnam pattern: unique ownership of the tree root permits
-temporary mutable loans down a path, while the rest of the potentially very
-large data structure remains in place.
+    let focus = borrow borrows+mutates from r;
+    let cursor = borrow borrows from p;
+    jump %Walk.cursor;
+
+Here Δ realizes shape(`%Walk`) by mapping its `tree`, `path`, and `cont`
+slots to `r`, `p`, and `k`, and its `focus` and `cursor` slots to the new
+bindings of the same names. The jump observes the symbol of the first path
+node and selects one of the following cases, annotating `cursor` with that
+symbol. Every other initial binding is unannotated, so the tree symbol is
+established explicitly in each case:
+
+    case %Walk.cursor is %LEFT {
+        guess focus is %Branch;
+        let focus′ = deref focus at left as borrows+mutates;
+        discard focus;
+        let cursor′ = deref cursor at tail as borrows;
+        discard cursor;
+        jump %Walk.cursor;
+    }
+
+    case %Walk.cursor is %RIGHT {
+        guess focus is %Branch;
+        let focus′ = deref focus at right as borrows+mutates;
+        discard focus;
+        let cursor′ = deref cursor at tail as borrows;
+        discard cursor;
+        jump %Walk.cursor;
+    }
+
+    case %Walk.cursor is %NIL {
+        guess focus is %Leaf;
+        let n = read focus;
+        write focus := n + 1;
+        discard focus;
+        discard cursor;
+        jump %Done.cont;
+    }
+
+In a direction case, the guess establishes the shape needed to dereference
+the current tree node. Dereferencing `focus` along the selected tree slot
+produces `focus′`; discarding `focus` splices that new mutable loan directly
+onto `tree`. Likewise, dereferencing `cursor` at `tail` advances the path
+cursor, and discarding `cursor` splices the new read-only loan directly onto
+`path`. The final jump re-enters `%Walk` with a non-identity realization that
+maps the new loans to the `focus` and `cursor` slots, so the same cases handle
+paths of arbitrary run-time length.
+
+At `%NIL`, the guess verifies that the path reaches a leaf. The read and write
+update the ground integer in the existing `%Leaf` node. Discarding both loans
+restores `tree` and `path` as leaves; the context then realizes shape(`%Done`),
+and `jump %Done.cont` dispatches on the continuation's symbol, handing the
+tree, path, and continuation to the surrounding program's matching case.
+
+Each iteration performs O(1) pointer operations and uses at most three live
+loan pointers during its two successive dereferences. The tree and path are
+not copied, the subtrees off the path are never traversed, and no stack of
+upward tree pointers is saved. A path that attempts to descend through a leaf,
+or to stop at a branch, causes the corresponding guess to get stuck before the
+heap changes. This is the intended shnam pattern: unique ownership of the tree
+root permits temporary mutable loans down a path chosen at run time, while
+the rest of the potentially very large tree remains in place.
 
 ## Open issues
 

@@ -24,6 +24,8 @@ Repository layout:
   `docs/continuations.md`.
 - [done] Name slot bindings directly and define the shape-realization judgement
   Δ ⊨ τ for pivot and jump; see `docs/continuations.md`.
+- [done] Make the mutation witness traverse a run-time path list, with
+  control-flow shapes; see `docs/continuations.md`.
 - [open] Settle the lowering of ordinary calls and returns to invocation
   frames, including dispatch on closures and interface callees, especially
   recovering a continuation's captures when it is shared or borrowed; see

@@ -663,3 +663,20 @@
   its content is already covered by the dynamic state, pivot, jump, and
   soundness sections. Updated the corresponding plan item to use ground-data
   terminology.
+
+### Runtime-path mutation witness
+
+- Replaced the fixed-depth tree update and the separate `%Descend` / `%Empty`
+  example with a single witness that follows a run-time linked path whose
+  node symbols are `%LEFT`, `%RIGHT`, and `%NIL`.
+- Added control-flow shapes `%Walk` and `%Done`; neither symbol requires a heap
+  node. `%Walk` holds the owned tree and path, direct mutable and read-only
+  cursors, and the continuation. `%Done` returns the tree, path, and
+  continuation after the leaf update.
+- The loop cases splice new cursors onto the persistent roots, then re-enter
+  `%Walk.cursor` with a non-identity shape realization. Updating the leaf
+  uses at most three live loans in Fₘ, O(1) scratch space, and no stack of
+  upward tree pointers.
+- Malformed paths get stuck at the explicit `%Branch` or `%Leaf` guess before
+  changing the heap: descending through a leaf fails the `%Branch` guess, and
+  stopping at a branch fails the `%Leaf` guess.
