@@ -455,3 +455,16 @@
 - Renamed the example slot `frame` to `cont` and removed frame-specific
   wording from the state, loan checker, soundness proof, witness, plan, and
   deferred features.
+
+### Remove "stored node" terminology
+
+- Removed "stored node" from the continuation calculus. A "node" is a heap
+  node other than the current mutator, and the mutator is the heap node
+  currently executing. The symbol/direct-mutation distinction was not useful
+  enough to justify a separate node category.
+- Treat every command instruction as indivisible at the continuation level,
+  including node construction, heap-library operations, and jumps. Shape
+  correspondence therefore holds at every operation boundary. Primitive
+  realizations may still pass through incomplete temporary nodes, but those
+  states are internal to an indivisible operation and are not observed by the
+  continuation machine.

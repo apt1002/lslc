@@ -29,7 +29,7 @@ The static world exists before execution and does not change.
   these uses; the continuation calculus does not.
 - A **shape** belongs to a symbol. It declares the symbol's slots, and for
   each slot its mode and its parent slot. A shape describes the mode labels
-  and parent links that every non-mutator node of that symbol must have.
+  and parent links that every node of that symbol has.
 - A **program** consists of shape declarations and two case tables. A case
   maps a pair of symbols `(κ, μ)` to a command: κ is a code symbol and μ is
   a message symbol. A direct case and an indirect case use separate tables.
@@ -49,16 +49,15 @@ Symbols and shapes are static metadata. They are not heap nodes or pointers.
 Execution takes place in the heap model.
 
 - The **heap graph** contains the current nodes and edges.
-- A **stored node** is a complete non-mutator node. It always has a payload
-  symbol, and at every command boundary its outgoing edges match that symbol's
-  shape.
+- A **node** is a heap node other than the current mutator. Every node has a
+  payload symbol.
 - A **pointer** is an edge in the heap graph. Its mode is its edge label.
 - A **binding** is a local name for one edge of the mutator's forest,
   carrying the mode, parent, and cloneability assertion supplied by the
   static binding context.
-- A **mutator** m is the execution node. It has a control state and an
-  outgoing binding forest Fₘ. Its shape is irrelevant and does not determine
-  its slots; its outgoing edges are its bindings.
+- A **mutator** m is the heap node currently executing. It has a control
+  state and an outgoing binding forest Fₘ. Its shape is irrelevant and does
+  not determine its slots; its outgoing edges are its bindings.
 - The **retained operand** is the target of the selector slot chosen by a
   jump. It is not disposed by the jump and does not supply the case's slot
   context.
@@ -75,18 +74,18 @@ Execution takes place in the heap model.
   selector slot target as an ordinary binding of X.
 
 The mutator's local forest is the changing set of pointers it holds. Before a
-jump, the target node X is a stored node with symbol τ, so its outgoing edges
-are the slot forest of shape(τ). The jump preserves that forest when X becomes
-the mutator, giving the initial bindings of the selected case. Subsequent
-instructions may add temporary bindings; the mutator's outgoing edges are
-always given by its bindings, not by a shape.
+jump, the target node X has symbol τ, so its outgoing edges are the slot forest
+of shape(τ). The jump preserves that forest when X becomes the mutator, giving
+the initial bindings of the selected case. Subsequent instructions may add
+temporary bindings; the mutator's outgoing edges are always given by its
+bindings, not by a shape.
 
 ### Summary
 
 | Static concept | Dynamic counterpart |
 |:---|:---|
 | symbol τ | node payload τ |
-| shape(τ) | modes and parents of a stored node's edges |
+| shape(τ) | modes and parents of a node's edges |
 | slot name s | an edge in the node's support forest |
 | program and command | current control state |
 | binding context Δ | named edges of the mutator's forest Fₘ |
@@ -132,7 +131,7 @@ ancestor of a `borrows+mutates` slot has mode `mutates` or
 `borrows+mutates`. Whether a particular target place has a persistent path
 satisfying H3 depends on the runtime heap graph.
 
-A stored node of symbol τ contains one edge for every declared slot of τ.
+A node of symbol τ contains one edge for every declared slot of τ.
 The edge for slot s has the declared mode and, if it is a loan, has the edge
 for the declared parent slot as its parent in F_node. Heap slot identities may
 be allocated freshly when edges are moved into a node; the logical slot name
@@ -140,7 +139,7 @@ is the schema position that determines which edge receives which mode and
 parent.
 
 The same declaration mechanism describes data constructors and all other
-stored nodes, including stored nodes that jumps can target. For example:
+nodes, including nodes that jumps can target. For example:
 
     shape %RETURN {
         value : mutates;
@@ -222,7 +221,7 @@ indirect table. There are no expressions, function calls, conditionals, or
 recursion in the primitive syntax. Payload data access is added only for the
 witness below.
 
-The first form constructs a stored node of symbol τ. The names yᵢ are
+The first form constructs a node of symbol τ. The names yᵢ are
 existing distinct local bindings, one for every slot sᵢ of τ. Their modes
 and parent relationships must match the shape of τ. They must also form a
 disjoint union of complete trees in the current binding forest: each
@@ -288,10 +287,13 @@ A running program consists of:
   preserving modes and parent relationships, with each flagged binding sound
   as defined below.
 
-At every command boundary, every non-mutator node is a stored node with exactly
-one outgoing edge per declared slot, with the declared mode and parent. Any
-temporary node or forest that does not obey this form exists only inside a
-composite step. All edges of Eₘ are named at every command boundary.
+At every continuation-level operation boundary, every node has exactly one
+outgoing edge per declared slot, with the declared mode and parent. Every
+command instruction is indivisible at this level. In particular, node
+construction, the heap-library operations, and jumps are single
+continuation-level steps; their realizations as primitive heap operations may
+pass through incomplete temporary nodes, but no continuation-level state
+observes them. All edges of Eₘ are named at every operation boundary.
 Immediately after either jump form, the mutator's outgoing forest is exactly
 the slot forest of the target node's symbol. Instructions in the case may then
 add temporary bindings. Jumps replace the mutator by the target node.
@@ -317,10 +319,9 @@ boundaries:
 
 1. **(I1) Shared values are cloneable.** Every shared node (reachable from a
    mutator by a persistent path containing a `shares` edge) satisfies K.
-2. **(I2) Cloneable slots target cloneable nodes.** For every stored node,
-   the target of each cloneable slot of its symbol satisfies K. The same
-   holds for the mutator's initial bindings immediately after either jump
-   form.
+2. **(I2) Cloneable slots target cloneable nodes.** For every node, the target
+   of each cloneable slot of its symbol satisfies K. The same holds for the
+   mutator's initial bindings immediately after either jump form.
 3. **(I3) Flagged bindings are sound.** Every binding in Δ flagged cloneable
    targets a node satisfying K.
 
@@ -431,15 +432,15 @@ For every program accepted by the loan checker:
    fails, the operation is not performed and execution stops. No composite
    instruction begins with an unmet precondition and none fails partway
    through.
-2. At every command boundary, the current binding context describes exactly
-   the named edges of Fₘ, every stored node matches its symbol's shape, and
+2. At every operation boundary, the current binding context describes exactly
+   the named edges of Fₘ, every node matches its symbol's shape, and
    immediately after either jump form the mutator's forest is exactly the slot
    forest of the target node's symbol.
 3. There is no implicit duplication of affine pointers. Every loan remains
    represented in a support forest, is explicitly discarded, or moves as part
    of a whole tree. In a stuck state, outstanding loans remain visible in the
    heap rather than being silently discharged.
-4. Every completed primitive step preserves H1–H5, and every command
+4. Every completed primitive step preserves H1–H5, and every operation
    boundary preserves shape correspondence and the three cloneability
    invariants. In particular, clone never fails a precondition once started,
    and `fix` never makes a non-cloneable value shared.
@@ -549,19 +550,19 @@ We prove the following theorem by induction over execution.
 
 **Theorem (Loan-checker soundness).** By the Clone Correspondence Lemma of
 [`clone-drop.md`](clone-drop.md), let Π be a well-moded program. Start
-execution in a command boundary whose heap satisfies H1–H5, shape
+execution at an operation boundary whose heap satisfies H1–H5, shape
 correspondence, and the three cloneability invariants, and whose binding
 context Δ maps bijectively to Eₘ preserving modes and parents with every
-flagged binding targeting a cloneable node. Then at every later command
+flagged binding targeting a cloneable node. Then at every later operation
 boundary H1–H5, shape and context correspondence, and all three cloneability
 invariants hold; every operation that starts satisfies all source-side and
 cloneability preconditions; every completed primitive step is permitted; and
 any stuck state satisfies the same invariants.
 
 **Proof.** Call the map from Δ to the named edges of Fₘ the context
-invariant, and call the condition that every stored node has exactly its
-symbol's shape the shape invariant. We first record a consequence of H1–H5
-and invariant I1.
+invariant, and call the condition that every node has exactly its symbol's
+shape the shape invariant. We first record a consequence of H1–H5 and
+invariant I1.
 
 **Lemma (cloneability propagation).** If K(u) and there is a persistent path
 from u to v, then K(v). In particular, if K(u) and f ∈ Fᵤ, then K(tgt(f)).
@@ -591,14 +592,13 @@ correspondence preserves the payload, slot structure, and K on every copied
 node. A copied persistent edge whose target is left uncopied is a `shares`
 edge to an existing shared node, and all other copied persistent targets lie
 inside the copied set and satisfy K by item 5 of the Clone Correspondence
-Lemma. No other command changes the outgoing forest of an existing stored
-node: operations such as `fix`, `share`, and `deref` modify Fₘ rather than
-Fᵥ, while `give` inside construction and clone targets only a fresh node.
-Immediately before either jump form, the target node X is a stored node and
-satisfies I2; the pivot leaves its original outgoing edges unchanged, and
-disposing the old mutator does not alter them. Hence I2 also holds for the
-initial bindings when X becomes the mutator. Thus I2 holds at the next command
-boundary.
+Lemma. No other instruction changes the outgoing forest of an existing node:
+operations such as `fix`, `share`, and `deref` modify Fₘ rather than Fᵥ,
+while `give` inside construction and clone targets only a fresh node.
+Immediately before either jump form, the target node X satisfies I2; the pivot
+leaves its original outgoing edges unchanged, and disposing the old mutator
+does not alter them. Hence I2 also holds for the initial bindings when X
+becomes the mutator. Thus I2 holds at the next operation boundary.
 
 **Invariant I3.** We check each flag rule. Root loan, reborrow, copy, and
 demote preserve the target, so a flagged source gives a flagged result. For
@@ -790,9 +790,9 @@ large data structure remains in place.
 
 ## Heap realization and proof obligations
 
-The realization maps every stored node to a heap node whose payload contains
-its symbol and whose edges have the modes and parents of its shape, and maps
-the calculus mutator to a heap mutator whose outgoing edges are its bindings.
+The realization maps every node to a heap node whose payload contains its
+symbol and whose edges have the modes and parents of its shape, and maps the
+calculus mutator to a heap mutator whose outgoing edges are its bindings.
 A binding context maps bijectively to the named edges of Fₘ, as in the
 theorem above. Its cloneability flags are static assertions about K, not
 fields of heap nodes; a flagged binding is sound exactly when its target
