@@ -16,8 +16,10 @@ in turn map to the five pointer modes of the heap model.
 The first version is deliberately small. It defines a call-by-value,
 explicitly annotated core with object declarations, object construction,
 method calls, case selection, local bindings, and primitive ownership
-operations. An object declaration packages capture slots with named methods.
-An object node's symbol therefore selects both its capture shape and the
+operations. Slot mutation is an atomic `swap`, so updating a persistent slot
+does not require a separate store instruction or a clone of the containing
+object. An object declaration packages capture slots with named methods. An
+object node's symbol therefore selects both its capture shape and the
 implementations of its methods. Method calls compile to persistent invocation
 frames and jumps, and returns compile to jumps to an explicit return
 continuation.
@@ -46,6 +48,12 @@ continuation.
 6. **The compiler generates control continuations, not user-visible
    functions.** Return continuations and intermediate evaluation
    continuations are compiler-generated nodes with explicit shapes.
+7. **Effects are sequenced explicitly.** Evaluation is call-by-value and
+   left-to-right. The compiler lowers every effectful expression and every
+   multi-operand expression into generated continuation steps, binding each
+   intermediate result before checking the next step. Loan conflicts are
+   therefore checked against an ordinary continuation context after every
+   side-effect; they are never inferred from an unspecified evaluation order.
 
 ## Static world
 
@@ -163,7 +171,7 @@ The initial concrete grammar is
            | fix expr
            | share expr
            | borrow mode expr
-           | write expr := expr
+           | swap expr at s with expr
 
 In the grammar, `C` ranges over object names, `M` over method names, `s` over
 capture-slot names, and `x` over binders. A method call is receiver-first:
@@ -190,7 +198,11 @@ The expression forms have the following intended roles:
 - `clone` produces a fresh mutable copy when its source mode permits cloning.
 - `drop`, `fix`, and `share` expose the corresponding heap ownership changes.
 - `borrow` introduces an explicit loan of the selected mode.
-- `write` mutates through a leaf `borrows+mutates` binding.
+- `swap e at s with e′` replaces a persistent capture slot of the object
+  selected by `e` with the persistent value supplied by `e′`, and returns the
+  displaced value. The receiver must be a leaf `borrows+mutates` binding and
+  the replacement a leaf persistent binding of the slot's mode; no clone of
+  the receiver or its captures is involved.
 - `return` sends the result to the current return continuation.
 
 There is no standalone lambda expression in this core. A function value is
@@ -198,7 +210,9 @@ represented by an object with captures and an invocation method. The exact
 typing and mode-checking judgements for these forms are the next part of the
 design. In particular, every form must make clear whether its operands are
 moved, copied, borrowed, or derived from a lender, and whether it produces one
-new binding or a ground result.
+new binding or a ground result. The sequencing rules below fix when each
+effectful subexpression is evaluated and which intermediate bindings remain
+live while later operands are checked.
 
 ### Object and method shapes
 
@@ -250,23 +264,67 @@ expose the active mutator as a first-class value.
 
 ### Evaluation order
 
-Evaluation is call-by-value and left-to-right. For an object construction
-`C(e₁, ..., eₙ)`, the operands must identify a disjoint union of whole
-capture trees, so no loan capture is evaluated or moved separately from its
-lender; the selected trees move into the fresh object node as a composite
-step.
+Evaluation is call-by-value and left-to-right. The compiler does not leave
+the order of effects to run time: every effectful expression is flattened
+into explicit continuation steps, and the result of each completed step is a
+named binding in the next continuation's context. Earlier results that are
+still needed remain live while later subexpressions are checked. Thus a
+later effect that would consume the support of an earlier loan, make a needed
+pointer non-leaf, or acquire incompatible overlapping access simply fails the
+loan-checker rule for the next generated continuation. No separate alias
+analysis over unsequenced expression trees is needed.
+
+For a `let`, the initialiser is evaluated completely before the body is
+checked in the extended context. For an object construction
+`C(e₁, ..., eₙ)`, the operands are evaluated in listed order; at construction
+the resulting bindings must identify a disjoint union of whole capture trees,
+so a loan capture is not moved without its lender. The selected trees move
+into the fresh object node as one composite step.
 
 For a method call `e₀.M(e₁, ..., eₙ)`, evaluate the receiver `e₀` first,
 then the arguments `e₁, ..., eₙ` from left to right, preserving the bindings
-needed for the call. Build the return continuation and the persistent method
-frame, pivot into the frame, and dispatch with a jump. The compiler makes the
-extent of every temporary value explicit through generated continuations, so
-no temporary binding is silently duplicated.
+needed for the call. Generated intermediate continuations retain the receiver
+and every already evaluated argument with their exact modes and lending
+relations. A later argument that conflicts with one of those retained values
+is rejected while that intermediate continuation is checked. Only after all
+operands have succeeded does the compiler build the return continuation and
+persistent method frame, pivot into the frame, and dispatch with a jump. No
+temporary binding is silently duplicated or cloned for dispatch.
 
 For `match e as x`, evaluate `e` once and bind `x` to the resulting object
 without changing its mode or identity. Inspect the object symbol and enter
 the matching arm. The arm accesses capture slots through `x.name`; it does
 not clone the object or move its captures into separate binders.
+
+### Slot swaps
+
+Source-level mutation is performed only through a `borrows+mutates` loan. A
+`mutates` binding can be lent in that mode with the explicit `borrow` form,
+while a `shares` binding cannot; there is no implicit mode upgrade. The
+expression `swap e₀ at s with e₁` is evaluated as follows.
+
+1. Evaluate `e₀` to a leaf `borrows+mutates` binding `y` pointing to a node
+   `u`. The source checker must know `u`'s object symbol so that it can inspect
+   the corresponding capture shape; otherwise it rejects the swap rather than
+   adding a run-time shape guard. Slot `s` must be a persistent leaf slot of
+   that shape, with mode μ. Persistent leaf means both that `s` is persistent
+   and that no declared loan capture has `s` as an indirect lender, so the
+   whole tree rooted at `s` is the single edge `u.s`.
+2. Evaluate `e₁` to a leaf persistent binding `z` of mode μ. During this
+   evaluation `y` and all earlier live results remain in the intermediate
+   continuation context, so any conflicting side-effect of `e₁` is rejected.
+3. Atomically replace the persistent edge `u.s` by the edge represented by
+   `z` and return the displaced tree in a fresh binding `x` of mode μ. The
+   binding `y` is unchanged and remains a leaf; the replacement `z` is
+   consumed. No empty-slot state is visible at the source level.
+
+The checker applies the continuation cloneability rule to the swap: if slot
+`s` is cloneable or `y` is flagged cloneable, then `z` must be flagged
+cloneable; the displaced binding `x` is flagged under the same condition.
+The compiler lowers the atomic step directly to the continuation-calculus
+`swap`, which in turn is a whole-tree `take` followed by a whole-tree `give`.
+Because both moved trees are single edges, this is a constant number of
+pointer operations and does not depend on the size of the containing object.
 
 ### Calls and returns
 
@@ -324,6 +382,10 @@ A straight-line or branching term compiles to a continuation command that
 constructs nodes, performs heap operations, and eventually jumps. The
 compiler-generated continuations have the following roles:
 
+- **Effect continuation:** after any side-effecting or multi-operand
+  subexpression, retain its result and all still-live earlier results, then
+  continue with the next operand or instruction. The continuation's shape
+  records the exact modes and lender links of those retained bindings.
 - **Argument continuation:** after evaluating one argument, save the already
   evaluated receiver and arguments, evaluate the next, and finally construct
   the method frame.
@@ -343,19 +405,23 @@ The compilation is structured as follows:
    to a binding in the current Δ. A method's `ret` lender resolves to the
    invocation frame's `ret` slot.
 2. Give each object declaration `C` its capture shape, each method name `M` its
-   method-frame shape, and each call site the generated continuations needed
-   to evaluate the receiver and arguments.
+   method-frame shape, and each effectful expression the generated
+   continuations needed to evaluate operands left to right and retain their
+   intermediate results.
 3. Compile object construction as a composite step that moves whole capture
    trees into a fresh node of symbol `C` and discards temporary access loans.
-4. Compile method calls by evaluating receiver and arguments, constructing the
+4. Compile `swap e₀ at s with e₁` by evaluating the receiver and replacement
+   in that order, checking the resulting leaf bindings, emitting the atomic
+   continuation-level `swap`, and continuing with the displaced value.
+5. Compile method calls by evaluating receiver and arguments, constructing the
    return continuation and a persistent frame of symbol `M`, pivoting into the
    frame, disposing the unused reverse binding, and executing
    `jump M.self`. The receiver is retained with its declared mode and is never
    cloned merely for dispatch.
-5. Compile `match` by preserving the discriminant, dispatching on its object
+6. Compile `match` by preserving the discriminant, dispatching on its object
    symbol, and lowering each arm's `x.name` access to dereferences of the
    preserved object.
-6. Dispose of the remaining bindings in each command by the continuation
+7. Dispose of the remaining bindings in each command by the continuation
    calculus cleanup procedure before jumping to the next continuation.
 
 ## Mode-checking goals
@@ -374,13 +440,19 @@ The source-mode checker must establish all of the following:
 4. Object construction moves a disjoint union of whole capture trees. A
    method call constructs exactly the declared frame with a persistent `ret`
    slot, `self`, and the parameters; a `match` binds its discriminant without
-   cloning or moving captures. Retaining a shared or borrowed value does not
+   cloning or moving captures. A swap requires a leaf `borrows+mutates`
+   receiver with a known object symbol, a persistent leaf slot of that
+   object's capture shape, and a leaf replacement of the slot's mode; it
+   consumes the replacement, returns the displaced value, and leaves the
+   receiver binding usable. Retaining a shared or borrowed value does not
    require ownership of that value.
 5. Every operation whose heap primitive requires a leaf, mutably-clear target,
    or cloneable value has that requirement checked statically, using known
    symbol shapes where target structure is needed. Only the symbol check in
    an explicit guess and the case lookup at a jump remain run-time checks; a
-   failed method lookup or unmatched object arm gets stuck.
+   failed method lookup or unmatched object arm gets stuck. In particular,
+   sequencing continuations check every operand result and loan conflict
+   before the next side-effect is evaluated.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants, including I1–I3.
 
@@ -389,18 +461,22 @@ The source-mode checker must establish all of the following:
 The first proof obligation is a **compilation correspondence**: a well-moded
 source term and context compile to a continuation command and Δ such that heap
 realizations preserve object symbols, capture slots, method-frame shapes,
-modes, lenders, and cloneability flags. The second is **mode-checker
-soundness**: every source reduction step corresponds to a sequence of
+modes, lenders, cloneability flags, and left-to-right intermediate binding
+contexts. The second is **mode-checker soundness**: every source reduction
+step, including each sequenced effect and swap, corresponds to a sequence of
 permitted continuation steps and preserves the continuation invariants. The
-third is **allocation and cleanup safety**: composite construction, including
-object construction and method-frame construction, cannot fail after its
-source-side preconditions have been checked.
+third is **allocation and cleanup safety**: composite operations, including
+object construction, method-frame construction, and slot swaps, cannot fail
+after their source-side preconditions have been checked.
 
 ## Open questions
 
 - Should method signatures be declared explicitly once for a method name, or
   merely checked for agreement across object declarations? How should a future
   type checker represent method availability and match exhaustiveness?
+- Should a future type checker supply known object symbols for capture access
+  and `swap` through parameters of unknown object type, or should those uses
+  require an explicit `match` dispatch?
 - Which primitive ownership operations (`clone`, `drop`, `fix`, `share`,
   `borrow`, mutation) should be surface syntax and which should be library
   functions?

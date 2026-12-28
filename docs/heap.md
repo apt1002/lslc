@@ -394,6 +394,11 @@ mutator gives S to u:
   of S′ is a loan with the corresponding lender in S′;
 - p is unchanged and remains a leaf of Fₘ.
 
+The new root edge may be placed in any chosen slot of u that is currently
+vacant. This allows a composite operation to remove a slot tree and give a
+replacement into the same slot without observing the intermediate missing
+slot.
+
 Since S is a whole tree, p ∉ S ensures that the tree containing p is not
 moved. It also prevents a cycle: no target of S can reach u, as shown in the
 preservation proof below. Reference counts are unchanged because only the

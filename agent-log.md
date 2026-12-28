@@ -714,3 +714,26 @@
   explicitly. Clarified that `ret` is explanatory notation rather than a
   reserved identifier: user binders may be called `ret`, and `from ret` names
   that user binder.
+
+## 2026-12-28
+
+### Atomic slot swaps and evaluation order
+
+- Added a chosen-vacant-slot option to heap `give`, so a composite operation
+  can replace one slot tree without exposing an intermediate missing slot.
+- Added continuation-calculus `let x = swap y at s with z`. Its receiver is a
+  leaf `borrows+mutates` binding with known symbol; its target slot must be a
+  persistent leaf slot of that shape; and its replacement must be a leaf
+  persistent binding of the slot's mode. The operation is one whole-tree
+  `take` followed by one whole-tree `give`; `y` remains a leaf, `z` is
+  consumed, and the displaced value becomes `x`.
+- Propagated cloneability to the swap and completed the I1-I3, symbol,
+  correspondence, and composite-safety proof cases.
+- Replaced source `write expr := expr` with `swap expr at s with expr` in the
+  lambda calculus. Mutation goes through an explicit `borrows+mutates` loan;
+  there is no implicit upgrade from `mutates` or `shares`.
+- Made effect sequencing explicit: call-by-value left-to-right lowering into
+  generated continuations, retaining the receiver and already evaluated
+  operands with exact modes and lenders. A later effect that would conflict
+  with a retained binding is rejected in the intermediate continuation
+  context rather than by separate alias analysis.
