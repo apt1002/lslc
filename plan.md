@@ -28,8 +28,8 @@ Repository layout:
   frames, including dispatch on closures and interface callees, especially
   recovering a continuation's captures when it is shared or borrowed; see
   `docs/lambda-calculus.md`.
-- [todo] Extend the witness's illustrative ground payloads into a settled
-  presentation of payload data and types.
+- [todo] Turn the witness's illustrative ground data into a settled
+  presentation of data values and types.
 - [todo] Add multiple active continuation mutators and coroutine/generator
   scheduling built on `pivot`; see `docs/continuations.md`.
 

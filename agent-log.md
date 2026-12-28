@@ -643,3 +643,23 @@
 - Restored ordinary data-tree wording where the previous text used child or
   parent for an unrelated heap edge, notably the mutation witness's outgoing
   slots and upward tree pointers.
+
+### Continuation calculus simplification
+
+- Continued the user's editing pass from "Static judgement": removed
+  restatements of heap borrowing, dereference, and primitive rules where a
+  direct reference to `heap.md` is exact, and removed the duplicate closing
+  paragraph of the static judgement.
+- Condensed the soundness proof into cloneability propagation, I1-I3,
+  symbol/correspondence, and heap/failure arguments. Clarified that pivot's
+  reverse binding is sound because the pre-pivot realization maps cloneable
+  slots to flagged bindings, and separated construction's static give premise
+  from clone's K precondition.
+- Replaced remaining continuation-level "payload" wording with node symbols,
+  except for the witness's explicitly local ground data, and replaced
+  persistent "root" wording with "persistent binding" except for an ordinary
+  data-tree root.
+- Removed the final "Heap realization and proof obligations" section because
+  its content is already covered by the dynamic state, pivot, jump, and
+  soundness sections. Updated the corresponding plan item to use ground-data
+  terminology.
