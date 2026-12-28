@@ -200,7 +200,6 @@ The concrete command grammar is deliberately small:
       | jump τ.s
 
     e  ::= borrow L of y
-         | reborrow L of y
          | copy y
          | deref y at s as L
          | clone y
@@ -259,8 +258,9 @@ The expression and operation forms above denote the corresponding heap
 primitive from [`heap.md`](heap.md) or library operation from
 [`clone-drop.md`](clone-drop.md). Modes are always written explicitly; none
 are inferred. For example, `let p = borrow borrows of r` creates a read-only
-loan, `let p₁ = deref p₀ at left as borrows+mutates` dereferences a mutable
-loan, and `let c′ = clone c` invokes the recursive clone library.
+loan below the leaf binding `r`, `let p₁ = deref p₀ at left as
+borrows+mutates` dereferences a mutable loan, and `let c′ = clone c` invokes
+the recursive clone library.
 
 A **local forest** or **binding forest** is a finite forest of names, each
 with a mode, an optional parent name, an optional symbol annotation `@ τ`,
@@ -455,10 +455,10 @@ operand can be a loan supported by another slot of shape(τ) without any
 ambiguity about its support path.
 
 The mutator is not moved or changed: a jump performs no implicit pivot and
-frees no node. To enter a frame node, a program first uses the explicit `pivot`
-instruction. A reverse binding left by that pivot can be dropped when no
-longer needed, or matched by a slot of the jump symbol's shape when it must
-remain accessible.
+frees no node. To make a stored node the mutator, a program first uses the
+explicit `pivot` instruction. A reverse binding left by that pivot can be
+dropped when no longer needed, or matched by a slot of the jump symbol's shape
+when it must remain accessible.
 
 A node's payload symbol is immutable metadata. Dispatch observes σ before
 making any control change. This observation creates no edges and changes no
@@ -567,16 +567,12 @@ The judgement is syntax-directed. Its rules are:
   name roots of Δ. Every cloneable slot of τ must receive a flagged binding.
   The rule removes the selected bindings and adds a fresh `x : mutates @ τ`
   root, flagged exactly when τ has a cloneable shape.
-- **Root loan.** `let x = borrow L of y` requires y to be a leaf persistent
-  root. If y is `mutates`, L is `borrows` or `borrows+mutates`; if y is
-  `shares`, L is `borrows` or `borrows+shares`. Add `x : L` as a child of y.
-  Set flag(x) = flag(y) and copy y's symbol annotation, if any, to x; both
-  bindings have the same target.
-- **Reborrow.** `let x = reborrow L of y` requires y to be a leaf loan. The
-  allowed L are exactly the heap rules: `borrows` for a `borrows` parent,
-  `borrows` or `borrows+mutates` for a `borrows+mutates` parent, and
-  `borrows` or `borrows+shares` for a `borrows+shares` parent. Add x as a
-  leaf child of y with flag(x) = flag(y) and the same symbol annotation as y.
+- **Borrow.** `let x = borrow L of y` requires y to be a leaf persistent root
+  or a leaf loan. `L` may always be `borrows`; it may additionally be
+  `borrows+mutates` when y has mode `mutates` or `borrows+mutates`, and
+  `borrows+shares` when y has mode `shares` or `borrows+shares`. Add `x : L`
+  as a leaf child of y. Set flag(x) = flag(y) and copy y's symbol annotation,
+  if any, to x; both bindings have the same target.
 - **Copy.** `let x = copy y` requires y to be a leaf loan of mode `borrows`
   or `borrows+shares`. Add a leaf sibling x with the same mode and parent as
   y, with flag(x) = flag(y) and y's symbol annotation, if any. The source y
@@ -716,12 +712,12 @@ binding, so I3 gives K for the corresponding targets in the selected context.
 A jump changes no node or edge, so I2 for nodes is unchanged. Thus I2 holds
 at the next operation boundary.
 
-**Invariant I3.** We check each flag rule. Root loan, reborrow, copy, and
-demote preserve the target, so a flagged source gives a flagged result. For
-`deref y at s as L`, if flag(y) holds then the propagation lemma gives K for
-the target of slot s; if L is `borrows+shares`, H3 says that target is
-shared, so I1 gives K. Construction checks every cloneable slot, and its new
-`mutates` root is flagged only for a cloneable shape: there is no
+**Invariant I3.** We check each flag rule. Borrow, copy, and demote preserve
+the target, so a flagged source gives a flagged result. For `deref y at s as
+L`, if flag(y) holds then the propagation lemma gives K for the target of slot
+s; if L is `borrows+shares`, H3 says that target is shared, so I1 gives K.
+Construction checks every cloneable slot, and its new `mutates` root is
+flagged only for a cloneable shape: there is no
 `borrows+mutates` slot, every `mutates` slot is a cloneable slot and hence
 targets a cloneable node, and every `shares` slot targets a shared node and
 satisfies K by I1, so the new root satisfies K. `clone` requires a
@@ -746,9 +742,9 @@ boundary targets a cloneable node.
 
 **Symbol invariant.** If a binding y in Δ carries `@ τ`, its target node has
 payload symbol τ. Construction annotates the fresh x with the constructed
-symbol τ. Root loan, reborrow, and copy create bindings with the same target
-as their source and copy its symbol annotation; demote, fix, and share retain
-both target and annotation. Dereference creates x without an annotation.
+symbol τ. Borrow and copy create bindings with the same target as their source
+and copy its symbol annotation; demote, fix, and share retain both target and
+annotation. Dereference creates x without an annotation.
 Clone copies the source payload symbol, so it preserves any source annotation
 on the fresh binding. Discard removes only the named edge and preserves its
 children's annotations; drop removes its binding. A guess continues only
@@ -993,6 +989,6 @@ The following are deliberately outside the first version:
   whole support trees can be captured as node slots;
 - multiple simultaneous mutators, and coroutine/generator scheduling built on
   `pivot`;
-- payload types and higher-level symbol generation for frames, closures, and
-  constructors;
+- payload types and higher-level symbol generation for lambda-calculus frames,
+  closures, and constructors;
 - exceptions, general ground values, and higher-level data types.

@@ -586,3 +586,16 @@
   have static preconditions apart from wrong guesses. Updated the goals,
   static rule, soundness proof, heap-realization notes, `plan.md`, and
   `docs/lambda-calculus.md`.
+
+### Unified borrowing
+
+- Removed the separate `reborrow` expression and merged it into `borrow L of
+  y`. The source binding y may now be any leaf persistent root or leaf loan;
+  the permitted L values and resulting child binding follow the same rule as
+  the heap model's treatment of reborrowing as a special case of borrowing.
+- Collapsed the two static rules into one and updated the I3 and symbol
+  invariant proofs. The existing heap proofs already cover the two source
+  cases explicitly and needed no change.
+- Removed the unintended "frame entry" wording from `plan.md` and replaced
+  "frame node" in `docs/continuations.md` with "stored node"; frames are a
+  lambda-calculus concept, not part of the continuation calculus.

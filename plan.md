@@ -18,8 +18,10 @@ Repository layout:
 
 ## Continuation calculus
 - [done] Define `jump <symbol>.<slot>` to annotate the active mutator and
-  dispatch on the target symbol of the slot, with explicit `pivot` and cleanup
-  for frame entry; see `docs/continuations.md`.
+  dispatch on the target symbol of the slot, with explicit `pivot` and explicit
+  reverse-binding cleanup; see `docs/continuations.md`.
+- [done] Unify root loans and reborrows into one `borrow` expression; see
+  `docs/continuations.md`.
 - [open] Settle the lowering of ordinary calls and returns to invocation
   frames, including dispatch on closures and interface callees, especially
   recovering a continuation's captures when it is shared or borrowed; see
