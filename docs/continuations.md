@@ -1,8 +1,7 @@
 # Continuation Calculus
 
 Status: working draft. The static language, dynamic machine, loan-checker
-theorem, and mutation witness are in place. The theorem uses the proved Clone
-Correspondence Lemma in [`clone-drop.md`](clone-drop.md).
+theorem, and mutation witness are in place.
 
 This document defines the continuation calculus, the intermediate level of
 LSLC between the heap model and the lambda calculus. The overall goals are
@@ -12,9 +11,7 @@ described in [`../README.md`](../README.md). The low-level model is in
 [`lambda-calculus.md`](lambda-calculus.md). Unless stated otherwise, the
 terminology of [`heap.md`](heap.md) is in scope throughout this document,
 including concepts such as **mutator**, **slot**, **loan**,
-**lending forest**, and **lender**. These terms are not redefined here; a
-reader who encounters an unfamiliar term should first look in
-[`heap.md`](heap.md).
+**lending forest**, and **lender**.
 
 ## Overview
 
@@ -40,14 +37,11 @@ It omits:
   explicit return continuations;
 - a type-checker.
 
-The checker's ambition is not full type safety. It statically prevents loan,
-mode, affine-ownership, lender-link, cloneability, and known-shape errors, as
+The loan checker statically prevents loan- and ownership-related errors, as
 well as failed heap-operation preconditions and partial execution of composite
-operations. Unknown target symbols can be checked with explicit guesses. The
-only run-time failures left are wrong guesses and jumps that find no matching
-case. Type errors are not ruled out statically, but they can only manifest
-through those two operations; either failure leaves the heap invariants
-intact.
+operations. The only run-time failures left are wrong guesses and jumps that
+find no matching case. In future, these could be prevented using a type
+checker.
 
 ## Ontology
 
@@ -80,25 +74,21 @@ Symbols and shapes are static metadata. They are not heap nodes or pointers.
 Execution takes place in the heap model.
 
 - The **heap graph** contains the current nodes and edges.
-- A **node** is a heap node other than the current mutator. It has a payload
-  symbol, and its outgoing edges match that symbol's shape.
 - A **pointer** is an edge in the heap graph. Its mode is its edge label.
-- A **binding** is a local name for one edge of the mutator's lending forest,
-  carrying the mode, lender, optional symbol assertion, and cloneability
-  assertion supplied by the static binding context.
-- A **mutator** m is the heap node currently executing. It has a control
-  state and an outgoing binding forest Fₘ. Its shape is irrelevant and does
-  not determine its slots; its outgoing edges are its bindings. Its payload
-  symbol is also irrelevant until a pivot makes it a node and assigns one.
+- The **mutator** is the heap node currently executing. It has a control
+  state. It does not have a symbol; its outgoing edges are called **bindings** and are statically determined by the binding context of the control state.
+  They form a lending forest Fₘ.
+- A **node** is a heap node other than the mutator. It has a symbol, and its
+  outgoing edges match that symbol's shape.
 
 ### Summary
 
 | Static concept | Dynamic counterpart |
 |:---|:---|
-| symbol τ | node payload τ |
+| symbol τ | node symbol τ |
 | shape(τ) | modes and lenders of a node's edges |
 | slot name s | an edge in the node's lending forest |
-| symbol annotation @ τ | target node's payload symbol |
+| symbol annotation @ τ | target node's symbol |
 | program and command | current control state |
 | binding context Δ | named edges of the mutator's lending forest Fₘ |
 
@@ -118,78 +108,89 @@ A shape declaration has the concrete form
     }
 
 Each symbol has at most one shape, and its slot names are distinct. In this
-example the slots are `cont`, `part`, and `shared`. The clause `from cont`
-makes `cont` the lender of `part`; lending links stay within the same node's
-lending forest. A slot is a root exactly when its mode is `mutates` or
-`shares`; every loan slot has an explicit lender.
+example the slots are `cont`, `part`, and `shared`.
 
-An optional `[cloneable]` marker follows a slot's mode and lender clause. A
-slot is a **cloneable slot** when it has this marker or its mode is `shares`
-or `borrows+shares`; targets of those two modes are shared, so the marker is
-unnecessary for them. A cloneable slot guarantees that its target node is
-cloneable, where cloneability is defined with the dynamic heap below. Other
-slots may also be cloneable at run time; they are not flagged as such. A
-symbol τ has a **cloneable shape** when it has no `borrows+mutates` slot and
-every `mutates` slot is a cloneable slot.
+Each slot has a mode; a slot is **persistent** exactly when its mode is
+`mutates` or `shares`, otherwise it is a loan.
 
-The lender of a slot must be an earlier slot in the declaration's listed
-order. Persistent slots have no lender; every loan slot must name an earlier
-slot. This syntactic condition makes the lending relation acyclic and is
-simple to check. The shape must also satisfy the static part of H4: every
-indirect lender of a `borrows+mutates` slot has mode `mutates` or
-`borrows+mutates`. Whether a particular target place has a persistent path
-satisfying H3 depends on the runtime heap graph.
+Every loan slot has an explicit lender, and persistent slots do not. The clause
+`from cont` makes `cont` the lender of `part`. The lender must be an earlier
+slot in the declaration's listed order. The shape must also satisfy the static part of H4: every indirect lender of a `borrows+mutates` slot has mode `mutates` or `borrows+mutates`.
 
-A node of symbol τ contains one edge for every declared slot of τ. The edge
-for slot s has the declared mode and, if it is a loan, has the edge for the
-declared lender slot as its lender in F_node. Heap slot identities may be
-allocated freshly when edges are moved into a node; the logical slot name is
-the schema position that determines which edge receives which mode and lender.
+Each slot has an optional `[cloneable]` marker. A slot is **cloneable**
+when it has this marker or its mode is `shares` or `borrows+shares`; the
+`[cloneable]` marker is unnecessary for shared slots. A shape is cloneable when
+it has no `borrows+mutates` slot and every `mutates` slot is a cloneable slot.
 
-The same declaration mechanism describes data constructors and all other
-nodes, including nodes that jumps can target. For example:
+At run time, a node of symbol τ contains one edge for every declared slot of τ.
+The edge for slot s has the declared mode and, if it is a loan, has the edge for
+the declared lender slot as its lender in F_node. A cloneable slot guarantees
+that its target node is cloneable, as defined in section "Cloneablility
+invariant" below. The cloneability of the targets of other slots is not
+statically known.
 
-    shape %RETURN {
-        value : mutates;
-    }
+### Bindings
+
+A **binding forest** is a finite lending forest Δ of names, each with a mode,
+an optional lender name, an optional symbol annotation `@ τ`, and a
+checker-computed `[cloneable]` flag. For example:
+
+    Δ = r : mutates @ %Branch [cloneable],
+        x : borrows from r @ %Branch [cloneable],
+        y : shares @ %Leaf [cloneable],
+        z : borrows from y @ %Leaf [cloneable]
+
+A binding annotated `@ τ`asserts that at run-time its target has payload symbol τ; without an annotation the symbol is unknown.
+
+Like in a shape:
+
+- Loan names always have a lender, and persistent names never do.
+
+- A binding flagged `[cloneable]` asserts that at run-time its target node is
+cloneable. Bindings of mode `shares` or `borrows+shares` are always flagged.
+
+- Every indirect lender of a `borrows+mutates` name has mode `mutates` or
+`borrows+mutates`.
+
+A name is a **root** of Δ if it has no lender, and a **leaf** of Δ if it is
+not the lender of another name. It is **mutably clear** if no
+`borrows+mutates` name is an indirect borrower, equivalently if it has no
+`borrows+mutates` borrower in Δ.
+
+The loan checker works entirely with these finite contexts and static shapes; it
+does not carry payload types beyond symbol annotations and cloneability flags.
+
+### Realization
+
+A binding forest Δ **realizes** shape(τ), written Δ ⊨ τ, when there is a
+bijection π from the slots of shape(τ) to the names in Δ such that:
+
+- π(s) has the mode declared for slot s;
+- if slot s is a loan with declared lender p, π(s) has lender π(p); and
+- every cloneable slot s maps to a flagged binding π(s).
+
+The bijection π is part of the realization; write Δ ⊨_π τ when it is
+needed. Symbol annotations in Δ are ignored by this relation. The realization
+is chosen by the static judgement and is not inferred at run time. A selected
+case uses the identity realization, in which slot t is named `t`.
 
 ### Programs and cases
 
-Cases are top-level declarations; the calculus has no linker to group them
-per symbol. Each case has the form
+Cases are top-level declarations. Each case has the form `case τ.s is σ`, e.g.
 
     case %resume.cont is %RETURN {
         command
     }
 
-    case %CALL_1.fun is %Closure_1 {
-        command
-    }
-
-In `case τ.s is σ`, τ is the symbol annotating the mutator, s is a selector
-slot of shape(τ), and σ is the symbol of the target of that slot. At most one
-case has each triple `(τ, s, σ)`, and the dotted symbol must have a shape
-containing the named selector slot.
-
-A case `case τ.s is σ` is checked under shape(τ). Thus the selected case
-context is always the slot forest of the mutator symbol, with slot names used
-directly as binding names. The target symbol σ is recorded by annotating the
-selector binding `s` with `@ σ`.
+At most one case has each triple `(τ, s, σ)`, and the dotted symbol must have a
+shape containing the named selector slot.
 
 At run time, `jump τ.s` annotates the current mutator with τ and observes the
 symbol σ of the target of slot s. It selects the unique matching case
-`case τ.s is σ`. There is no static requirement that every jump find a case;
-a missing matching case makes execution stuck.
+`case τ.s is σ`. It then executes `command` in a binding context initially based
+on `shape(τ)`, with the selector binding `s` annotated with `@ σ`.
 
-Inside a selected case, the current mutator's bindings are named by the slots
-t of shape(τ). Only the selector binding `s` is annotated, with `@ σ`; all
-other initial bindings are unannotated. The target of the selector slot is an
-ordinary node. Its own slots are not unpacked automatically; they remain in
-that node and are reached through ordinary heap operations. In particular,
-when that target is a closure or receiver, its captures or fields remain in
-the node and are reached by dereferencing the annotated `s`.
-
-### Commands and bindings
+### Commands
 
 The concrete command grammar is deliberately small:
 
@@ -214,62 +215,22 @@ The concrete command grammar is deliberately small:
 
 Here L is an explicit loan mode, s is a slot name, τ is a symbol, and x, y,
 and z are local names. There are no expressions, conditionals, or recursion in
-the primitive syntax. Payload data access is added only for the witness below.
+the primitive syntax.
 
-A **binding forest** is a finite lending forest of names, each with a mode,
-an optional lender name, an optional symbol annotation `@ τ`,
-and a checker-computed `[cloneable]` flag. The annotation and flag are checker
-state, not written in source binding syntax. Loan names always have a lender;
-only persistent names may be roots. An annotated binding asserts that its
-target has payload symbol τ; without an annotation the symbol is unknown. A
-flagged binding asserts that its target node is cloneable. Bindings of mode
-`shares` or `borrows+shares` are always flagged. The checker also maintains
-that every indirect lender of a `borrows+mutates` name has mode `mutates` or
-`borrows+mutates`. We write the lending forest as Δ. For example:
+#### Jumps and guesses
 
-    Δ = r : mutates @ %Branch [cloneable],
-        x : borrows from r @ %Branch [cloneable],
-        y : shares @ %Leaf [cloneable],
-        z : borrows from y @ %Leaf [cloneable]
-
-A name is a **root** of Δ if it has no lender, and a **leaf** of Δ if it is
-not the lender of another name. It is **mutably clear** if no
-`borrows+mutates` name is an indirect borrower, equivalently if it has no
-`borrows+mutates` borrower in Δ. The loan checker works entirely with these
-finite contexts and static shapes; it does not carry payload types beyond
-symbol annotations and cloneability flags.
-
-A binding forest Δ **realizes** shape(τ), written Δ ⊨ τ, when there is a
-bijection π from the slots of shape(τ) to the names in Δ such that:
-
-- π(s) has the mode declared for slot s;
-- if slot s is a loan with declared lender p, π(s) has lender π(p), while
-  persistent slots map to roots of Δ; and
-- every cloneable slot s maps to a flagged binding π(s).
-
-The bijection π is part of the realization; write Δ ⊨_π τ when it is
-needed. Symbol annotations in Δ are ignored by this relation. The realization
-is chosen by the static judgement and is not inferred at run time. A selected
-case uses the identity realization, in which slot t is named `t`.
-
-The last instruction is a jump. `jump τ.s` annotates the mutator with τ,
-requires Δ ⊨ τ, and dispatches on the symbol of the target of slot s.
+The last instruction of a command is a jump. `jump τ.s` annotates the mutator
+with τ, requires Δ ⊨ τ, and dispatches on the symbol of the target of slot s.
 `guess y is τ` observes the immutable payload symbol of y's target and gets
-stuck if it is not τ. `pivot y as z is τ` makes the target of y the mutator
-and gives the old mutator symbol τ under the new reverse binding z. The only
-run-time failures are a wrong guess or a jump with no matching case; all
-other instruction preconditions are checked statically.
+stuck if it is not τ. The only run-time failures are a wrong guess or a jump
+with no matching case; all other instruction preconditions are checked
+statically.
 
-The `discard` and `drop` operations are explicit cleanup instructions, not
-implicit side effects of a jump. `discard` removes a loan, splicing any loan
-borrowers onto its lender; `drop` removes a leaf persistent root and destroys
-its target only when uniquely owned. To discharge a complete tree, a compiler
-first discards its loan edges and then drops its persistent root. Before a
-jump, it inserts such cleanup for every binding outside the declared shape.
+#### Node construction
 
-The first form constructs a node of symbol τ. The names yᵢ are
-existing distinct local bindings, one for every slot sᵢ of τ. Their modes
-and lending relations must match the shape of τ. They must also form a
+`let x = τ { s₁ = y₁; …; sₙ = yₙ }; ...` constructs a node of symbol τ. The
+names yᵢ are existing distinct local bindings, one for every slot sᵢ of τ. Their
+modes and lending relations must match the shape of τ. They must also form a
 disjoint union of complete trees in the current binding forest: each
 persistent slot names a root, each loan slot names the borrower of its
 declared lender, and every indirect borrower of a selected binding is itself
@@ -291,6 +252,8 @@ builds a `%resume` node by moving the whole `f` tree, including `p`, and the
 whole `s` tree into the fresh node. Since `%resume` has a cloneable shape, it
 yields `c : mutates @ %resume [cloneable]`.
 
+#### Other expressions and ops
+
 The expression and operation forms above denote the corresponding heap
 primitive from [`heap.md`](heap.md) or library operation from
 [`clone-drop.md`](clone-drop.md). Modes are always written explicitly; none
@@ -298,6 +261,16 @@ are inferred. For example, `let p = borrow borrows from r` creates a read-only
 loan below the leaf binding `r`, `let p₁ = deref p₀ at left as
 borrows+mutates` dereferences a mutable loan, and `let c′ = clone c` invokes
 the recursive clone library.
+
+The `discard` and `drop` operations are explicit cleanup instructions. `discard`
+removes a loan, splicing any loan borrowers onto its lender; `drop` removes a
+leaf persistent root and destroys its target only when uniquely owned. To
+discharge a complete tree, a compiler first discards its loan edges and then
+drops its persistent root. Before a jump, it inserts such cleanup for every
+binding outside the declared shape.
+
+`pivot y as z is τ` makes the target of y the mutator and gives the old mutator
+symbol τ under the new reverse binding z.
 
 ## Dynamic machine
 
@@ -330,10 +303,9 @@ node of the specified symbol, and exposes the reverse edge as a fresh binding.
 
 ### Cloneability invariant
 
-In this first model every payload supports cloning. A node v is
-**cloneable**, written K(v), when no lending forest Fᵤ with u reachable from
-v by zero or more persistent edges contains a `borrows+mutates` edge.
-Equivalently:
+A node v is **cloneable**, written K(v), when no lending forest Fᵤ with u
+reachable from v by zero or more persistent edges contains a `borrows+mutates`
+edge. Equivalently:
 
 - Fᵥ contains no `borrows+mutates` edge; and
 - every persistent edge in Fᵥ targets a cloneable node.
@@ -350,8 +322,7 @@ boundaries:
 1. **(I1) Shared values are cloneable.** Every shared node (reachable from a
    mutator by a persistent path containing a `shares` edge) satisfies K.
 2. **(I2) Cloneable slots target cloneable nodes.** For every node, the target
-   of each cloneable slot of its symbol satisfies K. The same holds for the
-   slot-name bindings interpreted for a selected case or produced by a pivot.
+   of each cloneable slot of its symbol satisfies K. The same holds for a binding context that realizes a shape.
 3. **(I3) Flagged bindings are sound.** Every binding in Δ flagged cloneable
    targets a node satisfying K.
 
@@ -458,10 +429,10 @@ slot becomes `local`, and `old : mutates @ %Saved` points to u.
 
 ### Jumps
 
-`jump τ.s` is the only jump instruction. It requires shape(τ) to exist and s
-to be a slot of shape(τ), and the current binding forest to realize shape(τ)
-under a chosen realization π, written Δ ⊨_π τ. The jump supplies τ as the
-annotation of the mutator. This annotation is control metadata, not a
+`jump τ.s` is the only control-flow instruction. It requires shape(τ) to exist
+and s to be a slot of shape(τ), and the current binding forest to realize
+shape(τ) under a chosen realization π, written Δ ⊨_π τ. The jump supplies τ as
+the annotation of the mutator. This annotation is control metadata, not a
 payload-symbol assignment. Slot s is the **selector slot**; its binding is
 π(s), whose target is the **retained operand**, with payload symbol σ. The
 mode and lender of the retained operand are the declared mode and lender of
@@ -469,13 +440,7 @@ slot s in shape(τ). In particular, the retained operand can be a loan
 supported by another slot of shape(τ) without any ambiguity about its support
 path.
 
-The mutator is not moved or changed: a jump performs no implicit pivot and
-frees no node. To make a stored node the mutator, a program first uses the
-explicit `pivot` instruction. A reverse binding left by that pivot can be
-dropped when no longer needed, or matched by a slot of the jump symbol's shape
-when it must remain accessible.
-
-A node's payload symbol is immutable metadata. Dispatch observes σ before
+A node's symbol is immutable metadata. Dispatch observes σ before
 making any control change. This observation creates no edges and changes no
 reference count; it is not a heap read of the retained operand's contents
 and does not require the selector binding to be a leaf or mutably clear. The
@@ -519,13 +484,10 @@ For every program accepted by the loan checker:
    case match in a jump are decided at run time. No composite instruction
    begins with an unmet precondition and none fails partway through.
 2. At every operation boundary, the current binding context describes exactly
-   the named edges of Fₘ with matching modes and lenders; every symbol
+   the edges of Fₘ with matching modes and lenders; every symbol
    annotation is correct; every node matches its symbol's shape; and at every
    jump the binding forest realizes the jump symbol's shape under the chosen
-   realization. The jump leaves the heap and binding forest unchanged and
-   enters the selected case with the selector binding annotated by the
-   observed target symbol. Immediately after a pivot it is the slot-name
-   bindings of the target's symbol together with the reverse binding z.
+   realization. Immediately after a pivot the binding context describes the edges of the new mutator.
 3. There is no implicit duplication or cleanup of affine pointers. Every loan
    remains represented in a lending forest, is explicitly discarded, or moves
    as part of a whole tree. A jump is permitted only when the current
@@ -547,9 +509,8 @@ For every program accepted by the loan checker:
 The checker is conservative and need not accept every safe program. It does
 not infer unknown symbols; they become known through construction, through an
 operation that copies a known target symbol, through selection of a case, or
-through an explicit guess. It does not inspect payload types; its static
-summary of a symbol is its slot shape together with the cloneability flags on
-those slots.
+through an explicit guess. For the purposes of the checker, the static meaning
+of a symbol is its shape.
 
 ### Static judgement
 
