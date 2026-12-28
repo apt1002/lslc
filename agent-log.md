@@ -623,3 +623,23 @@
   over payload structure and ultimately needs deeper type information from a
   future type checker; the continuation calculus records only the shallow
   assertions that the checker can supply.
+
+## 2026-12-28
+
+### Lending terminology
+
+- Replaced kinship terminology for the per-edge lending relation: `parent`
+  became `lender`, a child edge became a `borrower`, ancestors and descendants
+  became indirect lenders and indirect borrowers, and siblings became
+  co-borrowers.
+- Made the roles explicit in `heap.md`: lender and borrower are relations
+  between edges, not nodes or mutators, and an edge can be both.
+- Renamed the support forest to the lending forest while retaining `Fᵤ` for
+  the per-node forest and keeping the specialisations binding forest and slot
+  forest. Support paths and supporting persistent paths retain their H3
+  meaning.
+- Changed loan syntax from `of` to `from`, for example
+  `borrows+mutates from x` and `borrow L from y`.
+- Restored ordinary data-tree wording where the previous text used child or
+  parent for an unrelated heap edge, notably the mutation witness's outgoing
+  slots and upward tree pointers.

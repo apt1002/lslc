@@ -21,9 +21,9 @@ to jumps to an explicit return continuation.
 
 ## Design commitments
 
-1. **No mode or parent inference.** Every source binding and every slot of a
-   closure or argument tuple states its mode. A loan mode also states its
-   parent binding.
+1. **No mode or lender inference.** Every source binding and every slot of a
+   closure or argument tuple states its mode. A loan mode also states its lender
+   binding.
 2. **Loans are always explicit.** A loan capture is supported by another
    capture in the same closure. Capturing a bare loan whose persistent support
    remains outside the closure is deferred.
@@ -51,19 +51,19 @@ A mode annotation is one of
 
     mutates
     shares
-    borrows of x
-    borrows+mutates of x
-    borrows+shares of x
+    borrows from x
+    borrows+mutates from x
+    borrows+shares from x
 
-The first two modes are persistent and have no parent. The final three are
-loans whose parent is the binding `x`. A binder is written `x : μ`.
+The first two modes are persistent and have no lender. The final three are
+loans whose lender is the binding `x`. A binder is written `x : μ`.
 
-Within a capture list or a parameter list, a loan's parent must be an earlier
+Within a capture list or a parameter list, a loan's lender must be an earlier
 binder in the same list. This gives every closure and invocation-frame shape
-an acyclic parent forest that can be checked directly. A local
-binding's parent may be any earlier binding in scope.
+an acyclic lending forest that can be checked directly. A local
+binding's lender may be any earlier binding in scope.
 
-A **binding context** maps local names to modes and parents. It is the source
+A **binding context** maps local names to modes and lenders. It is the source
 analogue of the continuation calculus context Δ. A loan binding contributes a
 loan in the context; a persistent binding contributes a root.
 
@@ -80,7 +80,7 @@ continuation symbols. For example,
     constructor %Nil { }
 
 The modes of constructor slots are part of the constructor declaration. The
-same parent-ordering rule applies. Payload types, arithmetic, and ground
+same lender-ordering rule applies. Payload types, arithmetic, and ground
 values are deferred, so constructors are currently the only data nodes.
 
 ### Terms
@@ -112,15 +112,15 @@ The initial concrete grammar is
 The notation `fn [...] (...) : μ` is the lambda abstraction of the surface
 language. Its return-mode annotation `μ` is the mode of the value passed to
 the return continuation. Its capture list is an explicit list of free
-variables of the body, together with the modes and parents they have inside
+variables of the body, together with the modes and lenders they have inside
 the closure. Parameters are slots of the call frame received by the function
 body.
 
 A lambda expression evaluates by moving the selected capture trees from the
 current context into a fresh closure node. The captures must be a disjoint
-union of whole trees: if a capture is a loan, its parent capture is included,
-and so is every descendant needed to preserve the tree. This is why a loan
-capture whose persistent support remains outside the closure is excluded
+union of whole trees: if a capture is a loan, its lender capture is included,
+and so is every indirect borrower needed to preserve the tree. This is why a
+loan capture whose persistent support remains outside the closure is excluded
 from the initial core.
 
 The expression forms have the following intended roles:
@@ -144,7 +144,7 @@ The expression forms have the following intended roles:
 
 The exact typing and mode-checking judgements for these forms are the next
 part of the design. In particular, every form must make clear whether its
-operands are moved, copied, borrowed, or derived from a parent, and whether
+operands are moved, copied, borrowed, or derived from a lender, and whether
 it produces one new binding or a ground result.
 
 ### Lambda sites
@@ -180,10 +180,10 @@ continuation calculus.
 - A **ground computation** is deferred; the first version has no scalar
   payloads or built-in arithmetic.
 
-The active mutator owns a local forest of named values. Evaluating a term
-transforms that forest and the heap while preserving H1–H5 and the three
-continuation cloneability invariants. The source language does not expose the
-active mutator as a first-class value.
+The active mutator owns a local lending forest of named values. Evaluating a
+term transforms that lending forest and the heap while preserving H1–H5 and
+the three continuation cloneability invariants. The source language does not
+expose the active mutator as a first-class value.
 
 ### Evaluation order
 
@@ -210,7 +210,7 @@ symbol and produces a shape equivalent to
 
 where `s` identifies the call site, `ret` is a compiler-generated
 return-continuation closure, and `fun` is the selector slot naming the
-retained callee or receiver. A parameter's parent may name `ret`, `fun`, or an
+retained callee or receiver. A parameter's lender may name `ret`, `fun`, or an
 earlier parameter. The compiler pivots explicitly into the invocation frame
 and drops the unused reverse binding; its slots become the new local
 bindings, while the target of `fun` remains an ordinary binding with mode
@@ -239,14 +239,14 @@ compiler-generated continuations have the following roles:
   evaluated arguments, evaluate the next, and finally construct the call
   frame.
 - **Return continuation:** stand for the continuation of a call. It captures
-  the live source bindings at the call site with explicit modes and parents.
+  the live source bindings at the call site with explicit modes and lenders.
 - **Case continuation:** stand for the branches of a `match`, selecting the
   constructor symbol before any destructive step.
 - **Top-level halt continuation:** the final consumer of the program result.
 
 The compilation is structured as follows:
 
-1. Resolve every source mode and parent to a slot of a continuation shape or
+1. Resolve every source mode and lender to a slot of a continuation shape or
    to a binding in the current Δ.
 2. Give each lambda site a distinct symbol and closure shape; give each
    call site a call-frame shape and each return site a return-frame shape.
@@ -265,9 +265,9 @@ The compilation is structured as follows:
 
 The source-mode checker must establish all of the following:
 
-1. Every mode and parent in a closure, invocation-frame, or constructor shape
-   agrees with the declared shape and satisfies the heap parent rules.
-2. A loan capture is supported within the same closure by its declared parent
+1. Every mode and lender in a closure, invocation-frame, or constructor shape
+   agrees with the declared shape and satisfies the heap lender rules.
+2. A loan capture is supported within the same closure by its declared lender
    tree. No loan outlives its supporting persistent root.
 3. Affine bindings are consumed at most once. Copying is permitted only for
    `borrows` and `borrows+shares`, and through the explicit `clone` or `share`
@@ -286,7 +286,7 @@ The source-mode checker must establish all of the following:
 
 The first proof obligation is a **compilation correspondence**: a well-moded
 source term and context compile to a continuation command and Δ such that heap
-realizations preserve symbols, slots, modes, parents, and cloneability flags.
+realizations preserve symbols, slots, modes, lenders, and cloneability flags.
 The second is **mode-checker soundness**: every source reduction step
 corresponds to a sequence of permitted continuation steps and preserves the
 continuation invariants. The third is **allocation and cleanup safety**:
@@ -304,7 +304,7 @@ preconditions have been checked.
 - Should the first core include recursion through a `let rec` or a designated
   recursive-function declaration?
 - How should ground values, arithmetic, and payload types be introduced
-  without disturbing the explicit mode and parent discipline?
+  without disturbing the explicit mode and lender discipline?
 - Which cloneability annotations must be written at source level and which
   can be computed by the source checker?
 - What is the normal form for return frames when the continuation is uniquely
