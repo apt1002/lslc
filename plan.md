@@ -17,13 +17,13 @@ Repository layout:
   heap primitives; see `docs/clone-drop.md`.
 
 ## Continuation calculus
-- [done] Define direct and indirect jumps by pivoting into the target node,
-  disposing the previous mutator, and selecting a case from the code and
-  message symbols in the appropriate orientation; see `docs/continuations.md`.
+- [done] Define `jump <symbol>.<slot>` to annotate the active mutator and
+  dispatch on the target symbol of the slot, with explicit `pivot` and cleanup
+  for frame entry; see `docs/continuations.md`.
 - [open] Settle the lowering of ordinary calls and returns to invocation
-  frames, including indirect dispatch for closures and interface calls,
-  especially recovering a continuation's captures when it is shared or
-  borrowed; see `docs/lambda-calculus.md`.
+  frames, including dispatch on closures and interface callees, especially
+  recovering a continuation's captures when it is shared or borrowed; see
+  `docs/lambda-calculus.md`.
 - [todo] Extend the witness's illustrative ground payloads into a settled
   presentation of payload data and types.
 - [todo] Add multiple active continuation mutators and coroutine/generator

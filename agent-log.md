@@ -552,3 +552,37 @@
   old mutator, so they need no symbol assignment, whereas the explicit pivot
   keeps the old mutator as a node. Added a reversible two-pivot example and
   updated the heap realization, open issues, deferred features, and plan.
+
+### Top-level cases and unified symbols
+
+- Removed the distinction between code and message symbols and replaced the
+  per-symbol case tables with top-level `case τ.s is σ` declarations, since
+  there is no linker to collect tables per symbol. Here τ is the current
+  mutator symbol, s is a selector slot of shape(τ), and σ is the symbol of
+  the target of slot s. Each triple `(τ, s, σ)` has at most one case, and
+  shape(τ) must contain s.
+- This made the direct/indirect orientations redundant, so removed the
+  separate `indirect_jump` instruction and the restriction that a symbol be a
+  code symbol in only one orientation. A single `jump τ.s` requires the
+  mutator's binding forest to realize shape(τ), observes the symbol of slot s,
+  and selects `case τ.s is σ`.
+- Because a case identifies its selector slot, a successful jump annotates
+  `self.s` with the observed target symbol. Updated the checker, symbol
+  invariant, soundness proof, and witness accordingly; nodes reached by later
+  dereferences remain unannotated and still need guesses.
+
+### Separate jump dispatch from pivot
+
+- Removed the implicit pivot and old-mutator freeing from `jump τ.s`. A jump
+  now annotates the active mutator with τ, requires its existing bindings to
+  realize shape(τ), inspects the target symbol of slot s, and selects the
+  matching case. It changes no heap edge or reference count.
+- Entry into a frame node now uses explicit `pivot` followed by explicit
+  disposal of the reverse binding when it is not part of the frame shape.
+  Updated the in-place mutation witness to pivot explicitly, drop the empty
+  reverse node, and then execute `jump %Descend.at`.
+- Checked all jump shape, mode, parent, and cloneability premises statically.
+  The only jump run-time failure is a missing case; all other instructions
+  have static preconditions apart from wrong guesses. Updated the goals,
+  static rule, soundness proof, heap-realization notes, `plan.md`, and
+  `docs/lambda-calculus.md`.

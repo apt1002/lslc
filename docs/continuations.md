@@ -25,8 +25,9 @@ The continuation calculus is a layer on top of the heap model. It inherits:
 
 It adds:
 
-- an execution model in which jumps are primitive, control flow is decided by
-  the meeting of two nodes, and mutators switch explicitly with `pivot`;
+- an execution model in which jumps are primitive, control flow selects a case
+  from a slot of the current mutator, and mutators switch explicitly with
+  `pivot`;
 - symbols and shapes; and
 - a static/dynamic boundary and a loan checker that prevents a class of
   runtime errors.
@@ -42,10 +43,10 @@ The checker's ambition is not full type safety. It statically prevents loan,
 mode, affine-ownership, parent-link, cloneability, and known-shape errors, as
 well as failed heap-operation preconditions and partial execution of composite
 operations. Unknown target symbols can be checked with explicit guesses. The
-only run-time failures left are wrong guesses and jumps that find no selector
-slot or dispatch case. Type errors are not ruled out statically, but they can
-only manifest through those two operations; either failure leaves the heap
-invariants intact.
+only run-time failures left are wrong guesses and jumps that find no matching
+case. Type errors are not ruled out statically, but they can only manifest
+through those two operations; either failure leaves the heap invariants
+intact.
 
 ## Ontology
 
@@ -56,17 +57,13 @@ static program structure and what is mutable execution state.
 
 The static world exists before execution and does not change.
 
-- A **symbol** is a name such as `%resume`. It can serve as a code symbol, a
-  message symbol, or a data constructor. A later type checker will distinguish
-  these uses; the continuation calculus does not.
+- A **symbol** is a name such as `%resume`. Symbols label nodes and select
+  cases; the calculus assigns them no separate code or message roles.
 - A **shape** belongs to a symbol. It declares the symbol's slots, and for
   each slot its mode and its parent slot.
-- A **program** consists of shape declarations and two case tables. A case
-  maps a pair of symbols `(κ, μ)` to a command: κ is a code symbol and μ is
-  a message symbol. A direct case and an indirect case use separate tables.
-  The direct table is consulted when the target node of a jump supplies κ;
-  the indirect table is consulted when the target of the slot selected by the
-  jump supplies κ. A symbol may declare at most one of the two tables.
+- A **program** consists of shape declarations and top-level cases. A case
+  `case τ.s is σ` attaches a command to a mutator symbol τ, the selector slot
+  s of shape(τ), and a target symbol σ.
 - A **command** is a finite sequence of instructions ending in a jump. It is
   built from node construction, heap primitive operations, pivot operations,
   and jumps.
@@ -104,10 +101,8 @@ Execution takes place in the heap model.
 | program and command | current control state |
 | binding context Δ | named edges of the mutator's forest Fₘ |
 
-No runtime lookup requires a type checker. If the target node has no slot
-named by the jump, or no case exists for the appropriate symbol pair and
-orientation, execution is stuck. The heap invariants still hold in a stuck
-state.
+No runtime lookup requires a type checker. If no matching `case τ.s is σ`
+exists, execution is stuck. The heap invariants still hold in a stuck state.
 
 ## Static language
 
@@ -160,49 +155,39 @@ nodes, including nodes that jumps can target. For example:
 
 ### Programs and cases
 
-Code is attached to symbols by two case tables, written with distinct
-`direct` and `indirect` declarations:
+Cases are top-level declarations; the calculus has no linker to group them
+per symbol. Each case has the form
 
-    direct %resume {
-        case %RETURN {
-            command
-        }
-        case %CANCEL {
-            command
-        }
+    case %resume.cont is %RETURN {
+        command
     }
 
-    indirect %Closure_1 {
-        case %CALL_1 {
-            command
-        }
+    case %CALL_1.self is %Closure_1 {
+        command
     }
 
-In both forms the declaration symbol is a **code symbol** and each `case`
-symbol is a **message symbol**. For a fixed table and code symbol, message
-symbols are distinct. A symbol may be the declaration symbol of at most one
-table, so it cannot have both direct and indirect cases; in particular, a
-symbol pair cannot occur in both tables.
+In `case τ.s is σ`, τ is the symbol annotating the mutator, s is a selector
+slot of shape(τ), and σ is the symbol of the target of that slot. At most one
+case has each triple `(τ, s, σ)`, and the dotted symbol must have a shape
+containing the named selector slot.
 
-A direct case `(κ, μ)` is checked under `shape(κ)`. An indirect case
-`(κ, μ)` is checked under `shape(μ)`. Thus the selected case context is
-always the slot forest of the target node's symbol, never that of the
-target of the slot selected by the jump: in direct dispatch the target node
-supplies κ, while in indirect dispatch it supplies μ.
+A case `case τ.s is σ` is checked under `shape(τ)`. Thus the selected case
+context is always the slot forest of the mutator symbol. The target symbol σ
+is recorded by annotating the selector binding `self.s` with `@ σ`.
 
-At run time, `jump x at s` selects the direct case for `(τ, σ)`, where τ is
-the target node's symbol and σ is the symbol of the target of slot s.
-`indirect_jump x at s` selects the indirect case for `(σ, τ)`. There is no
-static requirement that every jump find a case; failure to find one makes
-execution stuck.
+At run time, `jump τ.s` annotates the current mutator with τ and observes the
+symbol σ of the target of slot s. It selects the unique matching case
+`case τ.s is σ`. There is no static requirement that every jump find a case;
+a missing matching case makes execution stuck.
 
-Inside a selected case whose target node has symbol τ, the case may refer to
-the slots of shape(τ) as `self.s`. These become the initial bindings of the
-new mutator. The target of the selected slot is one of these slot bindings.
-Its own slots are not unpacked automatically; they remain in its node and are
-reached through ordinary heap operations. This matters in particular for
-`indirect_jump x at s`, where that target is the code node: its captured
-fields stay in that node and are reached by dereferencing `self.s`.
+Inside a selected case, the current mutator's bindings are named `self.t` for
+the slots t of shape(τ). Only the selector binding `self.s` is annotated,
+with `@ σ`; all other initial bindings are unannotated. The target of the
+selector slot is an ordinary node. Its own slots are not unpacked
+automatically; they remain in that node and are reached through ordinary heap
+operations. In particular, when that target is a closure or receiver, its
+captures or fields remain in the node and are reached by dereferencing the
+annotated `self.s`.
 
 ### Commands and bindings
 
@@ -212,8 +197,7 @@ The concrete command grammar is deliberately small:
       | let x = τ { s₁ = y₁; …; sₙ = yₙ }; command
       | let x = e; command
       | op; command
-      | jump x at s
-      | indirect_jump x at s
+      | jump τ.s
 
     e  ::= borrow L of y
          | reborrow L of y
@@ -230,14 +214,14 @@ The concrete command grammar is deliberately small:
          | drop y
 
 Here L is an explicit loan mode, s is a slot name, τ is a symbol, and x, y,
-and z are local names. The last instruction is one of the two jump forms. The
-binding x names the target node; s names one of that node's slots, whose
-target supplies one of the two symbols. `guess y is τ` observes the immutable
-payload symbol of y's target and gets stuck if it is not τ; outside jumps it
-is the only instruction that can fail. `pivot y as z is τ` makes the target
-of y the mutator and gives the old mutator symbol τ under the new reverse
-binding z. `jump` uses the direct case table and `indirect_jump` uses the
-indirect table. There are no expressions, conditionals, or recursion in the
+and z are local names. The last instruction is a jump. `jump τ.s` annotates
+the mutator with τ, requires its bindings to realize shape(τ), and dispatches
+on the symbol of the target of slot s. `guess y is τ` observes the immutable
+payload symbol of y's target and gets stuck if it is not τ. `pivot y as z is
+τ` makes the target of y the mutator and gives the old mutator symbol τ under
+the new reverse binding z. The only run-time failures are a wrong guess or a
+jump with no matching case; all other instruction preconditions are checked
+statically. There are no expressions, conditionals, or recursion in the
 primitive syntax. Payload data access is added only for the witness below.
 
 The `discard` and `drop` operations are explicit cleanup instructions, not
@@ -245,7 +229,7 @@ implicit side effects of a jump. `discard` removes a loan, splicing any loan
 children onto its parent; `drop` removes a leaf persistent root and destroys
 its target only when uniquely owned. To discharge a complete tree, a compiler
 first discards its loan edges and then drops its persistent root. Before a
-jump, it inserts such cleanup for every binding except the jump target x.
+jump, it inserts such cleanup for every binding outside the declared shape.
 
 The first form constructs a node of symbol τ. The names yᵢ are
 existing distinct local bindings, one for every slot sᵢ of τ. Their modes
@@ -311,7 +295,8 @@ A running program consists of:
 - a heap graph H satisfying H1–H5;
 - one mutator m;
 - a control state, either a command within a selected case together with the
-  symbols that selected it, or a stuck control state;
+  mutator annotation and target symbol that selected it, or a stuck control
+  state;
 - a bijection from the current binding context Δ to the named edges of Eₘ
   matching modes and parents, with every symbol annotation matching its
   target's payload symbol and every flagged binding sound as defined below.
@@ -323,11 +308,12 @@ construction, the heap-library operations, pivots, and jumps are single
 continuation-level steps; their realizations as primitive heap operations may
 pass through incomplete temporary nodes, but no continuation-level state
 observes them. All edges of Eₘ are named at every operation boundary.
-Immediately after either jump form, the mutator's outgoing forest is exactly
-the slot forest of the target node's symbol. Instructions in the case may then
-add temporary bindings. Jumps replace the mutator by the target node. A pivot
-instead makes the target node the mutator, turns the old mutator into a node
-of the specified symbol, and exposes the reverse edge as a fresh binding.
+At a jump, the mutator's outgoing forest realizes the slot forest of the
+annotation supplied by the jump. Instructions in the case may then add
+temporary bindings. A jump changes control flow and annotations but leaves
+the mutator and heap unchanged. A pivot changes the mutator, turns the old
+mutator into a node of the specified symbol, and exposes the reverse edge as
+a fresh binding.
 
 ### Cloneability invariant
 
@@ -352,7 +338,7 @@ boundaries:
    mutator by a persistent path containing a `shares` edge) satisfies K.
 2. **(I2) Cloneable slots target cloneable nodes.** For every node, the target
    of each cloneable slot of its symbol satisfies K. The same holds for the
-   slot bindings `self.s` introduced immediately after either jump form or a
+   `self.s` slot bindings interpreted for a selected case or produced by a
    pivot.
 3. **(I3) Flagged bindings are sound.** Every binding in Δ flagged cloneable
    targets a node satisfying K.
@@ -363,8 +349,9 @@ checker preserves them.
 ### Computation steps
 
 Each command is executed by atomic steps. A composite instruction such as
-node construction or either jump form is a finite sequence of heap primitives
-that is atomic with respect to other mutators.
+node construction or clone is a finite sequence of heap primitives that is
+atomic with respect to other mutators. A jump is a single control transfer
+that inspects only symbol metadata.
 
 - **Node construction.** Allocate a fresh node, take mutable access to it,
   give the selected source trees into its slot forest, and discard the access
@@ -385,6 +372,11 @@ that is atomic with respect to other mutators.
   after it becomes a node. The new mutator's existing slots become `self.s`
   bindings, so the new context is those bindings together with `z : mutates`.
   All these conditions were checked statically, so pivot cannot fail.
+- **Jump.** For `jump τ.s`, require the binding forest to realize shape(τ),
+  observe the payload symbol σ of the target of slot s, and select the
+  matching top-level case `case τ.s is σ`. The jump changes no edge or
+  reference count. A missing case leaves the heap unchanged and the state
+  stuck.
 - **Guess.** For `guess y is τ`, observe the immutable payload symbol of the
   target node of y. If it is τ, continue without changing the heap and record
   the annotation `@ τ` on y in the checker context. Otherwise execution is
@@ -452,113 +444,96 @@ slot becomes `self.local`, and `old : mutates @ %Saved` points to u.
 
 ### Jumps
 
-`jump x at s` is a **direct jump**, and `indirect_jump x at s` is an
-**indirect jump**. Both require Fₘ = {x}, with x a leaf `mutates` root. Thus,
-apart from the jump target x, the mutator is empty at a jump; any other
-bindings must already have been removed by explicit `discard` or `drop`
-instructions. Let X be the node targeted by x, let τ be its payload symbol,
-and let s be its named slot. Slot s is the **selector slot**, and its target
-is the **retained operand**; let σ be the retained operand's payload symbol.
-If x carries a symbol annotation, it is necessarily `@ τ`. The rest of X's
-slots supply the new local context. The mode of the retained operand is the
-declared mode of the selector slot in shape(τ), and its parent, if it is a
-loan, is the declared parent slot. In particular, the retained operand can be
-a loan supported by another slot of the same target node without any
+`jump τ.s` is the only jump instruction. It requires shape(τ) to exist and s
+to be a slot of shape(τ), and the current binding forest to realize shape(τ).
+The jump supplies τ as the annotation of the mutator. This annotation is
+control metadata, not a payload-symbol assignment. Slot s is the
+**selector slot**; its binding's target is the **retained operand**, with
+payload symbol σ. The mode and parent of the retained operand are the
+declared mode and parent of slot s in shape(τ). In particular, the retained
+operand can be a loan supported by another slot of shape(τ) without any
 ambiguity about its support path.
 
-A target node's payload symbol is immutable metadata. Dispatch observes τ and
-σ before making any heap change. This observation creates no edges and changes
-no reference count; it is not a heap read of the retained operand's contents
-and does not require the slot to be a leaf or mutably clear.
+The mutator is not moved or changed: a jump performs no implicit pivot and
+frees no node. To enter a frame node, a program first uses the explicit `pivot`
+instruction. A reverse binding left by that pivot can be dropped when no
+longer needed, or matched by a slot of the jump symbol's shape when it must
+remain accessible.
 
-The instruction chooses both the table and the roles of the two symbols:
+A node's payload symbol is immutable metadata. Dispatch observes σ before
+making any control change. This observation creates no edges and changes no
+reference count; it is not a heap read of the retained operand's contents
+and does not require the selector binding to be a leaf or mutably clear. The
+jump selects the unique matching top-level case `case τ.s is σ`. If no
+matching case exists, execution enters a stuck state with no heap or binding
+change.
 
-| instruction | code symbol | message symbol | lookup | context |
-|:---|:---|:---|:---|:---|
-| `jump x at s` | τ | σ | direct `(τ, σ)` | shape(τ) |
-| `indirect_jump x at s` | σ | τ | indirect `(σ, τ)` | shape(τ) |
+On success, the same mutator and binding forest continue in the selected
+case. The bindings are named `self.t` for the slots t of shape(τ). The
+selector binding `self.s` is annotated `@ σ`, because the matching case
+identifies s; every other initial binding has no symbol annotation. Dispatch
+has observed σ, so this annotation is sound and the case needs no initial
+guess to inspect the retained operand's shape. Any node reached later by
+dereference remains unannotated unless its symbol is given by a further case
+or a `guess`, since shape declarations do not record target symbols.
 
-If shape(τ) has no slot s, or if the selected case does not exist, execution
-enters a stuck state with no heap change.
-
-Otherwise, either jump form performs the same atomic composite step:
-
-1. Apply the heap pivot primitive to x. X becomes the mutator, x is removed
-   from the old mutator, and a fresh leaf `mutates` edge
-   r : X → m_old is added to X in a fresh slot.
-2. Free m_old using r. Because x was the old mutator's only binding, m_old
-   has no outgoing edges after step 1. The edge r is therefore a leaf
-   `mutates` root targeting an empty node of reference count 1, so the heap
-   freeing rule removes r and m_old, including r's temporary slot at X. The
-   outgoing edges of X are now exactly its original slot forest, shape(τ).
-
-Jumps use the heap pivot primitive and immediately free the old mutator, so
-the old mutator never becomes a node and needs no assigned symbol. The
-explicit `pivot` instruction instead keeps the old mutator as a node of the
-specified symbol.
-
-The selected case command starts with the mutator X and binding
-context Δ consisting of all slots of shape(τ), named `self.s` and carrying no
-symbol annotations. Dispatch observed the retained operand's symbol σ, but the
-case table does not identify which `self.s` slot supplied σ, so it cannot
-annotate any particular binding. To inspect the shape of a retained or
-captured node, the case must first `guess` its symbol. No node is cloned, no
-target node is replaced, and the retained operand's slot, mode, parent, and
-target identity are unchanged. In particular, mutations through the retained
-operand affect the original node. For `indirect_jump`, the retained operand is
-the code node; its captures are not unpacked into Δ but remain slots of that
-node, reachable through ordinary dereferences of `self.s`. After dispatch, the
-two jump forms have identical runtime behaviour. Because a jump replaces the
-mutator and never returns to the old command, returning behaviour is
-represented by an explicit continuation node in a slot of X, and hence among
-the initial bindings of the new mutator.
+No node is cloned, no node is replaced, and the retained operand's slot,
+mode, parent, and target identity are unchanged. In particular, mutations
+through the retained operand affect the original node. When the retained
+operand is a closure or receiver, its captures or fields are not unpacked
+into Δ but remain slots of that node, reachable through ordinary dereferences
+of the annotated `self.s`. Because a jump never returns to the old command,
+returning behaviour is represented by an explicit continuation node among
+the slots of shape(τ).
 
 ## Loan checker
 
 The loan checker is a static analysis of the commands in a program. It checks
 modes, parent links, leaf access in the current binding forest, affine use,
 cloneability flags, and known target symbols. Using symbol annotations and
-shapes, it discharges every target-node shape check outside jumps. It does
-not inspect full payload types or prove that every jump finds a dispatch case.
+shapes, it discharges every target-node shape check. It does not inspect full
+payload types or prove that every jump finds a matching case.
 
 ### Goals
 
 For every program accepted by the loan checker:
 
-1. Every instruction other than a guess or a jump satisfies all source-side,
-   target-shape, and cloneability preconditions statically. Its heap
-   realization therefore cannot fail. No composite instruction begins with an
-   unmet precondition and none fails partway through.
+1. Every instruction satisfies its source-side, target-shape, and cloneability
+   preconditions statically. Only the symbol comparison in `guess` and the
+   case match in a jump are decided at run time. No composite instruction
+   begins with an unmet precondition and none fails partway through.
 2. At every operation boundary, the current binding context describes exactly
    the named edges of Fₘ with matching modes and parents; every symbol
    annotation is correct; every node matches its symbol's shape; and at every
-   jump the binding context consists only of the jump target x. Immediately
-   after either jump form the mutator's forest is exactly the slot forest of
-   the target node's symbol.
+   jump the binding forest realizes the jump symbol's shape. The jump leaves
+   the heap and binding forest unchanged and enters the selected case with
+   the selector binding annotated by the observed target symbol.
    Immediately after a pivot it is the slot forest of the target's symbol
    together with the reverse binding z.
 3. There is no implicit duplication or cleanup of affine pointers. Every loan
    remains represented in a support forest, is explicitly discarded, or moves
-   as part of a whole tree. A jump is permitted only when every binding other
-   than x has already been consumed, explicitly discarded, or explicitly
-   dropped. In a stuck state, outstanding bindings remain visible in the heap
-   rather than being silently discharged.
+   as part of a whole tree. A jump is permitted only when the current
+   bindings realize its declared shape; every other binding has already been
+   consumed, explicitly discarded, or explicitly dropped. In a stuck state,
+   outstanding bindings remain visible in the heap rather than being silently
+   discharged.
 4. Every completed primitive step preserves H1–H5, and every operation
    boundary preserves shape correspondence, sound annotations and flags, and
    the three cloneability invariants. In particular, clone never fails a
    precondition once started, and `fix` never makes a non-cloneable value
    shared.
 5. Execution may get stuck only because `guess` observes a different symbol
-   from the one guessed, or because a jump finds no selector slot or no direct
-   or indirect dispatch case. It never attempts an operation whose
-   binding-context precondition is false, never partially executes a
-   composite instruction, and never breaks a heap invariant.
+   from the one guessed, or because a jump finds no matching case. It never
+   attempts an operation whose binding-context precondition is false, never
+   partially executes a composite instruction, and never breaks a heap
+   invariant.
 
 The checker is conservative and need not accept every safe program. It does
 not infer unknown symbols; they become known through construction, through an
-operation that copies a known target symbol, or through an explicit guess. It
-does not inspect payload types; its static summary of a symbol is its slot
-shape together with the cloneability flags on those slots.
+operation that copies a known target symbol, through selection of a case, or
+through an explicit guess. It does not inspect payload types; its static
+summary of a symbol is its slot shape together with the cloneability flags on
+those slots.
 
 ### Static judgement
 
@@ -567,22 +542,22 @@ The central judgement is
     Δ ⊢ command
 
 meaning that the command is mode-correct when entered with the explicit
-binding forest Δ. A program is well-moded when no symbol declares both a
-direct and an indirect table, every direct case `(κ, μ)` is checked under the
-slot forest of shape(κ), and every indirect case `(κ, μ)` is checked under
-the slot forest of shape(μ). In either orientation the shape is that of the
-target node's symbol τ: for each slot s of τ, `self.s` has the declared mode
-and parent, and has no symbol annotation. The retained operand's symbol does
-not itself contribute slots to Δ; the retained operand is one of the slots of
-τ, but the case table does not identify which slot name a caller will select.
-In this initial context a slot binding is flagged when the slot is a cloneable
-slot or its declared parent slot's binding is flagged; parents precede children
-in declaration order, so the rule is well founded. Flags and symbol
-annotations are checker state and are not written in commands. A binding y is
-a root, leaf, or mutably clear in Δ by the definitions above. Newly introduced
-names must be fresh, and every rule preserves forest structure and the flag
-rules below. Write flag(y) for the checker-computed cloneability annotation
-and sym(y) for the optional symbol annotation on binding y.
+binding forest Δ. A program is well-moded when no two cases have the same
+`(τ, s, σ)` triple and every case satisfies the rule below. A case
+`case τ.s is σ` is checked under the slot forest of shape(τ), and its
+selector slot s must exist. For each slot t of τ, `self.t` has the declared
+mode and parent. The selector binding `self.s` is annotated `@ σ`; every other
+initial binding has no symbol annotation. The retained operand's symbol σ
+does not contribute slots to Δ; it is the symbol of the target of the
+selector slot. In this initial context a slot binding is flagged when the
+slot is a cloneable slot or its declared parent slot's binding is flagged;
+parents precede children in declaration order, so the rule is well founded.
+Flags and symbol annotations are checker state and are not written in
+commands. A binding y is a root, leaf, or mutably clear in Δ by the
+definitions above. Newly introduced names must be fresh, and every rule
+preserves forest structure and the flag rules below. Write flag(y) for the
+checker-computed cloneability annotation and sym(y) for the optional symbol
+annotation on binding y.
 
 The judgement is syntax-directed. Its rules are:
 
@@ -652,26 +627,27 @@ The judgement is syntax-directed. Its rules are:
   parent-first rule as case entry and carrying no symbol annotations, together
   with a root `z : mutates @ τ`, flagged exactly when τ has a cloneable
   shape. The remaining command is checked under that context.
-- **Jumps.** Both `jump x at s` and `indirect_jump x at s` require Δ to consist
-  solely of x, with x a leaf `mutates` root. The slot name s and the payload
-  symbols determining the case are observed at run time; no cloneability flag
-  is tested because X's slot forest is preserved intact. Either jump is
-  terminal, so it has no resulting Δ. A direct jump looks up `(τ, σ)` in the
-  direct table and an indirect jump looks up `(σ, τ)` in the indirect table,
-  where τ is the target node's symbol and σ is the retained operand's symbol.
-  In both cases the selected case context was checked under shape(τ).
+- **Jumps.** `jump τ.s` requires shape(τ) to exist and contain s, and Δ to
+  realize shape(τ) by a bijection preserving modes and parent relations,
+  with every cloneable slot of τ supplied by a flagged binding. Annotations
+  on Δ are ignored. The jump annotates the mutator with τ, observes the
+  target symbol σ of selector slot s at run time, and matches the top-level
+  case `case τ.s is σ`. It is terminal, so it has no resulting Δ. On a match,
+  the selected case context is shape(τ) with `self.s` annotated `@ σ`; with
+  no match, execution is stuck.
 - **Sequencing.** After each statement's Δ update, the remaining command is
   checked. No affine binding is duplicated or silently cleaned up. A terminal
-  jump is permitted only when x is the sole binding; any other binding must
-  have been consumed, explicitly discarded, or explicitly dropped earlier.
+  jump is permitted only when Δ realizes its declared shape; any other
+  binding must have been consumed, explicitly discarded, or explicitly
+  dropped earlier.
 
 The check is local and uses only Δ and static shapes; it does not inspect the
-heap graph. Every target-node slot check outside jumps is discharged from a
-symbol annotation and its shape, so the only runtime symbol inspections are
-`guess` and dispatch at jumps. Pivot uses y's annotation to obtain shape(σ)
-and checks the old mutator's remaining forest against shape(τ) directly in Δ.
-Every other precondition is statically certified, so in particular clone
-needs no recursive runtime precondition check beyond its flagged source.
+heap graph. Every target-node slot check is discharged from a symbol
+annotation and its shape, so the only runtime symbol inspections are `guess`
+and dispatch at jumps. Pivot uses y's annotation to obtain shape(σ) and checks
+the old mutator's remaining forest against shape(τ) directly in Δ. Every
+other precondition is statically certified, so in particular clone needs no
+recursive runtime precondition check beyond its flagged source.
 
 ### Soundness proof
 
@@ -685,9 +661,10 @@ context Δ maps bijectively to Eₘ matching modes and parents, with every
 symbol annotation correct and every flagged binding targeting a cloneable
 node. Then at every later operation boundary H1–H5, shape and context
 correspondence, and all three cloneability invariants hold; every instruction
-other than a guess or a jump satisfies all of its source-side, target-shape,
-and cloneability preconditions; every completed primitive step is permitted;
-and any stuck state satisfies the same invariants.
+satisfies all of its static source-side, target-shape, and cloneability
+preconditions; every completed heap-changing step is permitted; only guesses
+and missing jump cases may get stuck; and any stuck state satisfies the same
+invariants.
 
 **Proof.** Call the map from Δ to the named edges of Fₘ the context
 invariant; call the condition that every node has exactly its symbol's shape
@@ -733,11 +710,11 @@ which forest belongs to the mutator. When the old mutator becomes a node of
 symbol τ, the static pivot rule requires a flagged source binding for every
 cloneable slot of τ, so I3 gives K for each such target and the new node
 satisfies I2. The new mutator's slot bindings `self.s` come from its previous
-shape(σ), so they satisfied I2 before the pivot. Immediately before either
-jump form, the target node X satisfies I2; the heap pivot leaves its original
-outgoing edges unchanged, and freeing the old mutator does not alter them.
-Hence I2 also holds for the initial bindings when X becomes the mutator. Thus
-I2 holds at the next operation boundary.
+shape(σ), so they satisfied I2 before the pivot. Immediately before a jump,
+the static rule requires every cloneable slot of τ to come from a flagged
+binding, so I3 gives K for the corresponding targets in the selected context.
+A jump changes no node or edge, so I2 for nodes is unchanged. Thus I2 holds
+at the next operation boundary.
 
 **Invariant I3.** We check each flag rule. Root loan, reborrow, copy, and
 demote preserve the target, so a flagged source gives a flagged result. For
@@ -753,18 +730,16 @@ K for the fresh copy. `fix` keeps its required flag, `share` has an already
 flagged `borrows+shares` source, and `drop` removes its root binding without
 introducing a new one. When dropping a last `shares` owner, the internal
 relabelled `mutates` root is consumed immediately by recursive drop and is
-never exposed in Δ. A jump preserves the target node X and its complete slot
-forest, so changes no target and introduces no cloneability assertion of its
-own. The initial bindings of the new mutator are the slots of shape(τ),
-flagged by induction over slot declaration order when a cloneable slot or an
-already flagged parent slot supplies K; the cloneable-slot case uses I2 and
-the parent case uses the propagation lemma on the H3 support path to the slot
-target. At a pivot, the `self.s` bindings from the new mutator's shape(σ)
-obey the same argument. The reverse binding z is flagged only when τ has a
-cloneable shape: then the old mutator's new node has no `borrows+mutates`
-slot, every `mutates` slot comes from a flagged binding and hence targets a K
-node, and every `shares` slot targets a shared node that satisfies K by I1.
-Therefore the target of z satisfies K.
+never exposed in Δ. A jump changes no target. Its static rule requires every
+cloneable slot of τ to come from a flagged binding, and its selected context
+is flagged parent-first. The cloneable-slot case therefore uses I3 for the
+source flag, and the parent case uses the propagation lemma on the H3 support
+path to the slot target. At a pivot, the `self.s` bindings from the new
+mutator's shape(σ) obey the same argument. The reverse binding z is flagged
+only when τ has a cloneable shape: then the old mutator's new node has no
+`borrows+mutates` slot, every `mutates` slot comes from a flagged binding and
+hence targets a K node, and every `shares` slot targets a shared node that
+satisfies K by I1. Therefore the target of z satisfies K.
 Discarding a loan preserves its children's targets and flags, and `drop`
 removes a leaf persistent root. Thus every flagged binding at the next
 boundary targets a cloneable node.
@@ -777,12 +752,14 @@ both target and annotation. Dereference creates x without an annotation.
 Clone copies the source payload symbol, so it preserves any source annotation
 on the fresh binding. Discard removes only the named edge and preserves its
 children's annotations; drop removes its binding. A guess continues only
-after observing `τ`, and the slot bindings introduced by a jump have no
-annotations. At a pivot, y's `@ σ` annotation gives the target u its symbol
-σ before u becomes the mutator. The old mutator is assigned τ, so the new
-reverse binding z is correctly annotated `@ τ`; annotations on the remaining
-old bindings are discarded, and the `self.s` bindings of shape(σ) have no
-annotations. Hence every annotation at the next boundary is sound.
+after observing `τ`. At a jump, the matching case identifies the selector
+slot, so its binding is annotated with the observed target symbol σ and
+every other annotation is discarded. At a pivot, y's `@ σ` annotation gives
+the target u its symbol σ before u becomes the mutator. The old mutator is
+assigned τ, so the new reverse binding z is correctly annotated `@ τ`;
+annotations on the remaining old bindings are discarded, and the `self.s`
+bindings of shape(σ) have no annotations. Hence every annotation at the next
+boundary is sound.
 
 For an atomic statement, the static rule checks exactly the source-side
 preconditions in the mutator's forest Fₘ. Mode, parent, leaf, and
@@ -836,34 +813,22 @@ flag and symbol arguments above establish I2, I3, and the symbol invariant for
 this new context, while the heap proof establishes I1. No heap precondition
 is tested at run time and no step can fail partway through.
 
-At a jump, dispatch observes the immutable payload symbol τ of the target node
-X and the payload symbol σ of its selector slot's target before any
-destructive step. `jump` looks up the direct case for `(τ, σ)`;
-`indirect_jump` looks up the indirect case for `(σ, τ)`. If shape(τ) has no
-slot s or the selected case does not exist, the heap is unchanged and the
-state is stuck. Otherwise, X is the target node and x is the leaf `mutates`
-root pointing to it. The heap pivot primitive on x preserves H1–H5 by the heap
-proof and makes X the mutator. X's original slot forest is untouched; in
-particular, the retained operand remains in exactly its declared slot with
-its mode, parent, and target identity preserved.
+At a jump `τ.s`, the static rule ensures that Δ realizes shape(τ) and that s
+is a selector slot of that shape. The jump changes no heap edge or reference
+count, so H1–H5 and the shape invariant persist. Dispatch observes only the
+payload symbol σ of the target of slot s; this is metadata observation, not a
+heap read or write. If no matching case `case τ.s is σ` exists, the heap and
+binding forest are unchanged and the state is stuck. Otherwise, the selected
+case was checked under shape(τ) with `self.s` annotated `@ σ` and every other
+binding unannotated. Relabelling the same edges as `self.t` for the slots t
+of shape(τ) produces exactly that binding context without changing the heap,
+so the induction hypothesis applies.
 
-By the static jump rule, Δ consists only of x, so Fₘ = {x} immediately before
-the jump. After this heap pivot, the old mutator m_old has no outgoing edges,
-and the temporary edge r : X → m_old is its only incoming edge. Thus
-rc(m_old) = 1 and r is a leaf `mutates` root, so the heap freeing rule removes
-r and m_old, including the temporary slot at X. Every step is a proved heap
-primitive and no precondition can fail. X now has exactly its original
-outgoing edges, so its forest is precisely the slot forest of shape(τ). By
-well-modedness, the selected case was checked under shape(τ) in either
-orientation, so the new binding context, including its absence of symbol
-annotations, is exactly the context under which it was checked and the
-induction hypothesis applies.
-
-Construction, pivot, drop, clone, explicit cleanup, and the core of either
-jump form therefore cannot fail partway through. A guess fails only by
-observing a different symbol, and a jump fails only because its selector slot
-or dispatch case is missing. These are the only possible failures, and all
-leave a valid heap and context. ∎
+Construction, pivot, drop, clone, and explicit cleanup therefore cannot fail
+partway through. All jump preconditions are static, so dispatch either
+succeeds or enters a stuck state for want of a matching case. A guess enters
+a stuck state only by observing a different symbol. These are the only
+possible failures, and all leave a valid heap and context. ∎
 
 The proof uses the Clone Correspondence Lemma proved in
 [`clone-drop.md`](clone-drop.md). All other heap operations used above have
@@ -955,22 +920,30 @@ without copying it. For example, extend the shapes with
         rest  : mutates;
     }
 
+    shape %Empty { }
+
 While `pₖ` is a leaf child of the owned root `r`, construct
 
     let d = %Descend { cont = r; at = pₖ; rest = k };
-    jump d at at;
+    pivot d as old is %Empty;
+    drop old;
+    jump %Descend.at;
 
-where `k` is the continuation for the rest of the traversal. This is a direct
-jump: `%Descend` supplies the code symbol and the tree node's symbol supplies
-the message symbol. The construction moves `r` and `k` into `d`, leaving `d`
-as the mutator's only binding, so the jump meets the empty-mutator condition.
-The jump pivots into `d`, making it the mutator. The selected case has the
-original node targeted by `pₖ` in the slot binding `self.at`, with mode
-`borrows+mutates` and no initial symbol annotation. After guessing its symbol,
-the case can inspect that node through a later direct dispatch, descend
-through one of its children, or write its payload in place. No tree node is
-copied, and the update is made through the same heap node that the original
-tree owns.
+where `k` is the continuation for the rest of the traversal. The tree node's
+symbol σ selects the matching top-level case `case %Descend.at is σ`: a
+`%Branch` tree selects `case %Descend.at is %Branch`, and a `%Leaf` tree
+selects `case %Descend.at is %Leaf`. The construction moves `r` and `k` into
+`d`, leaving `d` as the mutator's only binding, so the old mutator has no
+slots and realizes `shape(%Empty)`. The explicit pivot makes `d` the mutator
+and links the now-empty old mutator through `old`; `drop old` frees it. The
+mutator's bindings now realize `shape(%Descend)`, so `jump %Descend.at` is
+accepted. In the selected case, the original node targeted by `pₖ` is the
+slot binding `self.at`, with mode `borrows+mutates` and the annotation
+supplied by the case match, `@ %Branch` or `@ %Leaf`. The case can immediately
+inspect or write that node, descend through one of its children, or dispatch
+on it again. Nodes reached by a later dereference remain unannotated and need
+the explicit guesses shown above. No tree node is copied, and the update is
+made through the same heap node that the original tree owns.
 
 This is the intended shnam pattern: unique ownership of the root permits
 temporary mutable loans down a path, while the rest of the potentially very
@@ -990,11 +963,14 @@ satisfies K.
 For pivot, assigning τ as the payload symbol of the old mutator changes no
 heap edge or reference count. It is safe because a mutator has no incoming
 edges and its previous symbol was not visible to any binding or annotation.
-A target node's payload symbol remains immutable while it is a target.
+A jump's mutator annotation is control metadata, so it changes no node's
+payload. A target node's payload symbol remains immutable while it is a
+target.
 
-The statement rules above have direct heap realizations, and the soundness
-proof reduces every completed step to a proved heap primitive. Recursive
-cloning is covered by the Clone Correspondence Lemma in
+The statement rules above have direct heap realizations; each heap-changing
+step reduces to a proved heap primitive, while `guess` and `jump` inspect
+symbol metadata without changing the heap. Recursive cloning is covered by
+the Clone Correspondence Lemma in
 [`clone-drop.md`](clone-drop.md): successful cloning preserves payload,
 shape, support, and cloneability correspondence while leaving the source
 unchanged.
@@ -1017,5 +993,6 @@ The following are deliberately outside the first version:
   whole support trees can be captured as node slots;
 - multiple simultaneous mutators, and coroutine/generator scheduling built on
   `pivot`;
-- payload types and the distinction between code symbols and constructors;
+- payload types and higher-level symbol generation for frames, closures, and
+  constructors;
 - exceptions, general ground values, and higher-level data types.

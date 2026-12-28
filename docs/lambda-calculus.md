@@ -27,16 +27,18 @@ to jumps to an explicit return continuation.
 2. **Loans are always explicit.** A loan capture is supported by another
    capture in the same closure. Capturing a bare loan whose persistent support
    remains outside the closure is deferred.
-3. **Closures are heap nodes.** A lambda site determines a code symbol and a
+3. **Closures are heap nodes.** A lambda site determines a symbol and a
    closure shape. Its explicit captures are the slots of that shape.
 4. **Invocation frames are heap nodes.** A call or return constructs a frame
    whose slots contain the continuation context, arguments or result, and its
    retained operand.
 5. **Calls retain identities without cloning.** As in the continuation
-   calculus, a jump consumes a leaf `mutates` pointer to a frame by pivoting
-   into it. One slot of that frame is the retained operand; its target keeps
-   its original identity and may have any mode. A shared closure, receiver,
-   or invocation context is therefore used without cloning it.
+   calculus, entering an invocation frame uses an explicit pivot on a leaf
+   `mutates` pointer, followed by a `jump` that annotates the active frame and
+   dispatches from one of its slots. One slot of the frame is the retained
+   operand; its target keeps its original identity and may have any mode. A
+   shared closure, receiver, or invocation context is therefore used without
+   cloning it.
 6. **The compiler generates control continuations, not user-visible
    functions.** Return continuations and intermediate evaluation
    continuations are compiler-generated closure nodes with explicit shapes.
@@ -130,7 +132,8 @@ The expression forms have the following intended roles:
 - A lambda expression allocates a fresh closure node with its captures.
 - An application evaluates its arguments, constructs a call frame containing
   the return continuation, arguments, and a retained selector slot for the
-  callee, then jumps into that frame.
+  callee, then pivots into it, disposes the unused reverse binding, and jumps
+  to the selected case.
 - `match` selects a constructor case and exposes its slot trees to the selected
   branch.
 - `clone` produces a fresh mutable copy when its source mode permits cloning.
@@ -186,9 +189,10 @@ active mutator as a first-class value.
 
 Evaluation is call-by-value and left-to-right. For an application
 `f(e₁, ..., eₙ)`, evaluate the arguments in order while preserving the
-bindings needed for the call, construct the call frame, then jump into it.
-The compiler makes the extent of every temporary value explicit through
-generated continuations, so no temporary binding is silently duplicated.
+bindings needed for the call, construct the call frame, pivot into it, and
+dispatch with a jump. The compiler makes the extent of every temporary value
+explicit through generated continuations, so no temporary binding is silently
+duplicated.
 
 ### Calls and returns
 
@@ -207,10 +211,12 @@ symbol and produces a shape equivalent to
 where `s` identifies the call site, `ret` is a compiler-generated
 return-continuation closure, and `fun` is the selector slot naming the
 retained callee or receiver. A parameter's parent may name `ret`, `fun`, or an
-earlier parameter. The jump consumes the invocation frame by pivoting into
-it; its slots become the new local forest, while the target of `fun` remains
-an ordinary binding with mode `μ_fun`. The body may refer to parameters and
-the retained callee with exactly the modes declared in the source. Calling a
+earlier parameter. The compiler pivots explicitly into the invocation frame
+and drops the unused reverse binding; its slots become the new local
+bindings, while the target of `fun` remains an ordinary binding with mode
+`μ_fun`. A following `jump` annotates the frame with its symbol and
+dispatches from the selector slot. The body may refer to parameters and the
+retained callee with exactly the modes declared in the source. Calling a
 shared or borrowed callee does not clone it.
 
 On `return e`, the compiler constructs a return frame containing the result
@@ -242,15 +248,16 @@ The compilation is structured as follows:
 
 1. Resolve every source mode and parent to a slot of a continuation shape or
    to a binding in the current Δ.
-2. Give each lambda site a distinct code symbol and closure shape; give each
+2. Give each lambda site a distinct symbol and closure shape; give each
    call site a call-frame shape and each return site a return-frame shape.
 3. Compile expressions in evaluation order. Building a node or closure is a
    composite continuation step that moves whole trees into a fresh node and
    discards its temporary access loan.
 4. Compile calls and returns by constructing an invocation frame whose
-   selector slot names the retained operand and executing `jump x at s`.
-   The retained operand may have any mode and is never cloned merely for
-   dispatch.
+   selector slot names the retained operand, pivoting into it, disposing an
+   unused reverse binding, and executing a matching
+   `jump <symbol>.<slot>`. The retained operand may have any mode and is never
+   cloned merely for dispatch.
 5. Dispose of the remaining bindings in each command by the continuation
    calculus cleanup procedure before jumping to the next continuation.
 
@@ -270,8 +277,8 @@ The source-mode checker must establish all of the following:
    borrowed operand does not require ownership of that operand.
 5. Every operation whose heap primitive requires a leaf, mutably-clear
    target, or cloneable value has that requirement checked statically, using
-   known symbol shapes where target structure is needed. Only explicit symbol
-   guesses and jump dispatch remain runtime checks.
+   known symbol shapes where target structure is needed. Only the symbol check
+   in an explicit guess and the case lookup at a jump remain run-time checks.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants, including I1–I3.
 
