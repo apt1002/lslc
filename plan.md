@@ -20,6 +20,9 @@ Repository layout:
   heap primitives; see `docs/clone-drop.md`.
 
 ## Continuation calculus
+- [done] Decouple cloneability from sharing modes, remove invariant I1, and
+  make `fix` preserve rather than require the cloneability flag; see
+  `docs/continuations.md`.
 - [done] Define `jump <symbol>.<slot>` to annotate the active mutator and
   dispatch on the target symbol of the slot, with explicit `pivot` and explicit
   reverse-binding cleanup; see `docs/continuations.md`.

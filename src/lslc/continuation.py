@@ -18,7 +18,7 @@ class SlotDecl:
 
     @property
     def cloneable(self) -> bool:
-        return self.cloneable_marker or self.mode.kind.is_cloneable_mode
+        return self.cloneable_marker
 
 
 @dataclass(frozen=True)
@@ -34,11 +34,7 @@ class Shape:
     def cloneable(self) -> bool:
         if any(slot.mode.kind is ModeKind.BORROWS_MUTATES for slot in self.slots):
             return False
-        return all(
-            slot.cloneable
-            for slot in self.slots
-            if slot.mode.kind is ModeKind.MUTATES
-        )
+        return all(slot.cloneable for slot in self.slots if slot.mode.is_persistent)
 
 
 @dataclass(frozen=True)
@@ -254,10 +250,6 @@ def validate_context(ctx: Mapping[str, Binding]) -> None:
                 raise ContinuationError(
                     f"binding {name!r} has missing indirect lender {cursor!r}"
                 )
-        if binding.mode.kind.is_cloneable_mode and not binding.cloneable:
-            raise ContinuationError(
-                f"binding {name!r} has cloneable mode but is not flagged"
-            )
         if binding.mode.kind is ModeKind.BORROWS_MUTATES:
             ancestor = binding.mode.lender
             while ancestor is not None:
@@ -517,7 +509,7 @@ def apply_op(
                 f"borrow: cannot borrow {op.kind.value} from "
                 f"{lender.mode.kind.value}"
             )
-        flag = lender.cloneable or op.kind.is_cloneable_mode
+        flag = lender.cloneable
         new[op.result] = Binding(
             Mode(op.kind, op.lender), lender.symbol, flag
         )
@@ -573,11 +565,7 @@ def apply_op(
                 )
         else:
             raise ContinuationError("deref: invalid loan mode")
-        flag = (
-            source.cloneable
-            or slot.cloneable
-            or op.kind is ModeKind.BORROWS_SHARES
-        )
+        flag = source.cloneable or slot.cloneable
         new[op.result] = Binding(Mode(op.kind, op.source), None, flag)
     elif isinstance(op, CloneOp):
         _require_fresh(new, op.result)
@@ -643,10 +631,8 @@ def apply_op(
         _require_leaf(new, op.name, "fix")
         if binding.mode.kind is not ModeKind.MUTATES:
             raise ContinuationError("fix: requires a mutates binding")
-        if not binding.cloneable:
-            raise ContinuationError("fix: target must be cloneable")
         new[op.name] = Binding(
-            Mode(ModeKind.SHARES), binding.symbol, True
+            Mode(ModeKind.SHARES), binding.symbol, binding.cloneable
         )
     elif isinstance(op, ShareOp):
         binding = _require_binding(new, op.name, "share")
@@ -654,7 +640,7 @@ def apply_op(
         if binding.mode.kind is not ModeKind.BORROWS_SHARES:
             raise ContinuationError("share: requires a borrows+shares loan")
         new[op.name] = Binding(
-            Mode(ModeKind.SHARES), binding.symbol, True
+            Mode(ModeKind.SHARES), binding.symbol, binding.cloneable
         )
     elif isinstance(op, GuessOp):
         binding = _require_binding(new, op.name, "guess")

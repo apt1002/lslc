@@ -236,7 +236,7 @@ def test_method_calls_returns_and_dispatch() -> None:
         BASE
         + """
         object Box () {
-          fn make(self : borrows+shares) : shares [cloneable] {
+          fn make(self : borrows+shares [cloneable]) : shares [cloneable] {
             return share borrow borrows+shares from self
           }
         }
@@ -391,8 +391,8 @@ def test_return_supported_reconstruction_paths() -> None:
         """
         object Nil () { }
         object S (f : shares [cloneable]) {
-          fn m(self : borrows+shares,
-               other : borrows+shares from self) : shares [cloneable] {
+          fn m(self : borrows+shares [cloneable],
+               other : borrows+shares from self [cloneable]) : shares [cloneable] {
             return share other
           }
         }
@@ -640,6 +640,23 @@ def test_cloneability_and_return_errors() -> None:
         BASE
         + "object Box (x : mutates) { }"
         + " let b : mutates = Box(Nil());"
+        + " let s : shares = fix b;"
+        + " let q : borrows from s = borrow borrows from s;"
+        + " clone q",
+        "must be flagged cloneable",
+    )
+    compile_ok(
+        BASE
+        + "object Box () { }"
+        + " let b : mutates = Box();"
+        + " let s : shares = fix b;"
+        + " let q : borrows from s = borrow borrows from s;"
+        + " clone q"
+    )
+    compile_error(
+        BASE
+        + "object Box (x : mutates) { }"
+        + " let b : mutates = Box(Nil());"
         + " let q : borrows from b = borrow borrows from b;"
         + " clone q",
         "must be flagged cloneable",
@@ -677,7 +694,7 @@ def test_cloneability_and_return_errors() -> None:
         """,
         "expected a persistent value",
     )
-    compile_error(
+    compile_ok(
         BASE
         + """
         object Bad (f : mutates; g : borrows from f) { }
@@ -685,8 +702,7 @@ def test_cloneability_and_return_errors() -> None:
         let g : borrows from f = borrow borrows from f;
         let b : mutates = Bad(f, g);
         fix b
-        """,
-        "target must be cloneable",
+        """
     )
     compile_error(
         """
@@ -720,7 +736,7 @@ def test_cloneability_and_return_errors() -> None:
         c
         """
     )
-    compile_error(
+    compile_ok(
         """
         object Nil () { }
         object Inner (x : mutates [cloneable]) { }
@@ -730,8 +746,7 @@ def test_cloneability_and_return_errors() -> None:
         let g : borrows+mutates from x = borrow borrows+mutates from x;
         let b : mutates = Bad(x, g);
         fix b
-        """,
-        "target must be cloneable",
+        """
     )
 
 

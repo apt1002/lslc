@@ -52,8 +52,8 @@ earlier capture. It declares the continuation shape
 
 with the declared cloneability markers. The shape order is the source capture
 order, so the lender-before-borrower requirement of `validate_shape` is met.
-The `[cloneable]` marker on a capture is retained as a slot promise; `shares`
-and `borrows+shares` captures are cloneable automatically.
+The `[cloneable]` marker on a capture is retained as a slot promise; a slot's
+mode does not imply cloneability.
 
 ### Method signatures and symbols
 
@@ -62,15 +62,14 @@ and a persistent return mode ρ, optionally marked `[cloneable]`. The compiler
 canonicalizes the signature as:
 
 - the ordered list for `self` and each parameter of
-  `(mode kind, lender position, effective cloneability)`;
+  `(mode kind, lender position, cloneability flag)`;
 - the return mode kind; and
-- the effective return cloneability.
+- the return cloneability flag.
 
 A lender position is `None` for a persistent slot, `-1` for the implicit
-`ret` slot, and otherwise the position of the earlier parameter. Effective
-cloneability is true when the declaration has `[cloneable]` or the mode is
-`shares`/`borrows+shares`; therefore a redundant marker on a `shares` mode
-does not create a new signature.
+`ret` slot, and otherwise the position of the earlier parameter. A cloneability
+flag is true exactly when the declaration carries `[cloneable]`; the mode does
+not affect it.
 
 Equal signatures, including equal return cloneability, share one generated
 method symbol `m = %Mk`. The first declaration with that signature creates:
@@ -84,7 +83,7 @@ method symbol `m = %Mk`. The first declaration with that signature creates:
 
     shape %Returnm {
         ret    : mutates;
-        result : ρ [cloneable when effective return cloneability holds];
+        result : ρ [cloneable when the return flag holds];
     }
 
 The slots `self` and `argi` retain the canonical lender positions: an omitted
@@ -155,8 +154,8 @@ mutability/leaf rules.
 The source compiler maintains the following static invariants:
 
 - **S1 (binding validity).** `Δ` passes `validate_context`: modes and lenders
-  are well formed, lender chains are acyclic, cloneable-mode bindings are
-  flagged, and mutable-loan ancestry is mutable.
+  are well formed, lender chains are acyclic, cloneability flags are permitted
+  independently of modes, and mutable-loan ancestry is mutable.
 - **S2 (environment correspondence).** Every runtime name in `ρ` is in `Δ`,
   and `ρ` maps each source name to the binding it currently denotes. Consuming
   an affine binding removes every source alias to its runtime name. Consuming
@@ -525,7 +524,7 @@ The swap needs no run-time shape check because the `ret` jump annotated the
 return continuation with `%Callk`, `out` inherits that annotation, and
 `%Callk` has a persistent leaf `retval` slot. The returned node keeps its
 identity and mode; only the `retval` binding is fresh in the resumed caller.
-Its cloneability flag is the method's effective return cloneability, and its
+Its cloneability flag is the method's declared return cloneability, and its
 symbol annotation is absent, so a caller needing the symbol must use `guess`
 or `match`.
 
@@ -749,14 +748,14 @@ verifies every shape, case, jump, and entry command. ∎
 
 For any source program accepted by the checker, every source execution step is
 realized by a permitted continuation-calculus step (or finite composite of
-such steps), H1–H5 and I1–I3 are preserved, no heap primitive precondition
+such steps), H1–H5 and I2–I3 are preserved, no heap primitive precondition
 can fail during execution, and no accepted source run can get stuck except at
 an explicit source `guess` whose symbol assertion is false or a `match` with
 no case for the run-time discriminant.
 
 **Proof.** By Theorem 1 the generated continuation program is accepted by the
 continuation loan checker, whose soundness theorem applies. The entry empty
-heap and empty mutator forest satisfy H1–H5 and I1–I3 vacuously. By Lemma 5,
+heap and empty mutator forest satisfy H1–H5 and I2–I3 vacuously. By Lemma 5,
 execution of every source reduction corresponds to execution of the generated
 command from the same heap configuration and target context. The only target
 operations that can get stuck at run time are `GuessOp` and a missing jump
@@ -769,15 +768,6 @@ matches. Every other target command is statically checked by Lemma 1 and the
 continuation loan checker, including all composite construction, clone, drop,
 call setup, and return-swap steps. Hence all heap preconditions are met, and
 the heap and continuation invariants are preserved. ∎
-
-### Corollary: shared values are cloneable
-
-At every source operation boundary, every shared node satisfies the
-cloneability predicate K. In particular, a source `clone` cannot fail its
-recursive precondition, and a future operation that receives a shared value
-may safely clone it. This follows from I1 in the continuation soundness
-theorem together with the fact that the compiler emits cloneable flags for
-shared modes and requires flagged operands at every cloneable slot.
 
 ## Conservative restrictions and non-progress
 
@@ -806,10 +796,10 @@ incomplete and has explicit static restrictions:
   arm or a wrong explicit guess is a run-time stuck state. Match exhaustiveness
   and a richer method-resolution type system are future work.
 - **Cloneability is a shallow promise.** Slots and return declarations carry
-  explicit cloneability obligations, and `shares`/`borrows+shares` are
-  automatically cloneable. The compiler does not infer deep payload
-  cloneability from data types; a future type checker must validate the source
-  annotations that justify these promises.
+  explicit cloneability obligations, independently of their modes. The
+  compiler does not infer deep payload cloneability from data types; a future
+  type checker must validate the source annotations that justify these
+  promises.
 - **No ground values, arithmetic, or general coroutine scheduling.** These are
   deferred to later levels. Returns are persistent-only, and call-local loans
   cannot escape a method return. `demote` exists in the continuation calculus

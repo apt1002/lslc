@@ -122,20 +122,19 @@ and a return declaration: a persistent mode, either `mutates` or `shares`,
 optionally followed by a `[cloneable]` marker. Loans acquired during a call
 are discharged before the call returns, so a loan cannot be a result. The
 return mode is the mode of the value placed in the return continuation's
-`retval` slot. A return declaration is cloneable when it carries the marker or
-its mode is `shares`; the marker on a `shares` return is redundant. A cloneable
-return declaration requires the method body to return a flagged binding and
-lets callers flag the method's result as cloneable. A method body does not
+`retval` slot. A return declaration is cloneable exactly when it carries the
+marker. A cloneable return declaration requires the method body to return a
+flagged binding and lets callers flag the method's result as cloneable. A
+method body does not
 have a separate capture list: its free data must come from `self`, its
 parameters, or local bindings, and the captures of `self` are accessed as
 `self.name`.
 
 The compiler assigns a distinct **method symbol** to every distinct
 `(M, signature)` pair, where `M` is a source method name and the signature is
-the ordered list of modes and lender positions for `self` and the parameters,
-with `ret` as the implicit preceding slot, together with the return mode and
-its effective cloneability. Different `[cloneable]` markers on `shares`
-returns do not change the signature.
+the ordered list of modes, lender positions, and cloneability flags for
+`self` and the parameters, with `ret` as the implicit preceding slot, together
+with the return mode and its cloneability flag.
 Different objects may therefore reuse the same source method name with
 different signatures; their invocation frames use different method symbols.
 An object still declares at most one method with a given source name.
@@ -282,20 +281,18 @@ remain live while later operands are checked.
 Every object declaration `C` determines one capture shape, whose slots are the
 declared captures. Every object value has symbol `C`, and its outgoing slot
 forest realizes that capture shape. Capture slots and method parameters use
-the continuation calculus's cloneability annotations: slots may carry the
-optional `[cloneable]` marker, and `shares` and `borrows+shares` slots are
-cloneable automatically. A slot is cloneable when it has the marker or its
-mode is `shares` or `borrows+shares`. The source checker computes cloneability
-flags on local bindings using the continuation-calculus rules. A capture
-shape or invocation-frame shape is cloneable when it has no
-`borrows+mutates` slot and every `mutates` slot is cloneable. As at the
+the continuation calculus's cloneability annotations: a slot is cloneable
+exactly when it carries the optional `[cloneable]` marker. The source checker
+computes cloneability flags on local bindings using the continuation-calculus
+rules. A capture shape or invocation-frame shape is cloneable when it has no
+`borrows+mutates` slot and every persistent slot is cloneable. As at the
 continuation level, payload types do not determine cloneability: a marker or
 flag is an obligation on the stored target.
 
-A return declaration is cloneable when it carries `[cloneable]` or its mode is
-`shares`. The generated `retval` slot of a return continuation is a cloneable
-slot exactly when the method's return declaration is cloneable, and the method
-body must return a flagged binding whenever that slot is cloneable.
+A return declaration is cloneable exactly when it carries `[cloneable]`. The
+generated `retval` slot of a return continuation is a cloneable slot exactly
+when the method's return declaration is cloneable, and the method body must
+return a flagged binding whenever that slot is cloneable.
 
 Every distinct `(M, signature)` pair determines one method symbol and one
 invocation-frame shape. Its slots, in order, are `ret`, `self`, and the
@@ -335,7 +332,7 @@ continuation calculus.
 
 The active mutator owns a local lending forest of named values. Evaluating a
 term transforms that lending forest and the heap while preserving H1–H5 and
-the three continuation cloneability invariants. The source language does not
+the two continuation cloneability invariants. The source language does not
 expose the active mutator as a first-class value.
 
 ### Evaluation order
@@ -584,10 +581,9 @@ The source-mode checker must establish all of the following:
    method calls have a statically selected implementation case. In particular,
    sequencing continuations check every operand result and loan conflict before
    the next side-effect is evaluated. A method's declared return cloneability
-   is enforced at its return jump and exposed as the caller's result flag; a
-   `shares` return is cloneable automatically.
+   is enforced at its return jump and exposed as the caller's result flag.
 6. The compiled continuation program is well-moded and preserves the
-   continuation invariants, including I1–I3.
+   continuation invariants, including I2–I3.
 
 ## Proof obligations
 

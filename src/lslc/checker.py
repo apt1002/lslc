@@ -448,10 +448,7 @@ class SourceChecker:
                 )
             resolved.append(Mode(decl.self_mode.kind, "ret"))
             positions.append(-1)
-        slot_cloneability.append(
-            decl.self_mode.kind.is_cloneable_mode
-            or decl.self_cloneable_marker
-        )
+        slot_cloneability.append(decl.self_cloneable_marker)
 
         param_names: list[str] = []
         param_runtime: list[str] = []
@@ -490,9 +487,7 @@ class SourceChecker:
                 positions.append(position)
             param_names.append(param.name)
             param_runtime.append(runtime_name)
-            slot_cloneability.append(
-                param.mode.kind.is_cloneable_mode or param.cloneable_marker
-            )
+            slot_cloneability.append(param.cloneable_marker)
 
         return_cloneable = decl.return_decl.cloneable
         signature = MethodSignature(
@@ -520,13 +515,9 @@ class SourceChecker:
         for index, mode in enumerate(resolved):
             name = "self" if index == 0 else f"arg{index - 1}"
             cloneable = signature.slots[index][2]
-            marker = cloneable and not mode.kind.is_cloneable_mode
-            slots.append(SlotDecl(name, mode, marker))
+            slots.append(SlotDecl(name, mode, cloneable))
         frame_shape = self.add_shape(Shape(symbol, tuple(slots)))
-        result_marker = (
-            signature.return_cloneable
-            and not signature.return_mode.is_cloneable_mode
-        )
+        result_marker = signature.return_cloneable
         return_shape = Shape(
             f"%Return{symbol}",
             (

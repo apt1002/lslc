@@ -812,3 +812,20 @@
 - Validation at the end of this work: `python3 -m py_compile src/lslc/*.py`
   and `python3 -m pytest -q` (81 tests) pass; documentation lines are wrapped
   where changed.
+
+### Decoupling cloneability from sharing
+
+- Created the first exploratory step shared by the `no-clone` and `all-clone`
+  branches: removed invariant I1 ("shared values are cloneable").
+- Cloneability is now an explicit `[cloneable]` flag independent of mode.
+  `shares` and `borrows+shares` no longer imply cloneability, and `fix` no
+  longer requires a cloneability flag. `fix` and `share` preserve the source
+  binding's flag instead of forcing it to true.
+- `Shape.cloneable` now requires every persistent slot, including `shares`
+  slots, to be cloneable, because I1 no longer supplies K for shared targets.
+  Dereference also no longer sets the cloneability flag merely because the
+  result mode is `borrows+shares`.
+- Updated the continuation, lambda-calculus, and compiler documents and their
+  preservation proofs from I1–I3 to I2–I3. Added regressions showing that a
+  shared binding without a flag is not cloneable and that `fix` preserves a
+  true flag.

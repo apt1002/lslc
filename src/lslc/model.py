@@ -19,11 +19,6 @@ class ModeKind(str, Enum):
     def is_loan(self) -> bool:
         return not self.is_persistent
 
-    @property
-    def is_cloneable_mode(self) -> bool:
-        return self in (ModeKind.SHARES, ModeKind.BORROWS_SHARES)
-
-
 @dataclass(frozen=True)
 class Mode:
     kind: ModeKind
@@ -72,7 +67,7 @@ class ReturnDecl:
 
     @property
     def cloneable(self) -> bool:
-        return self.cloneable_marker or self.mode.kind.is_cloneable_mode
+        return self.cloneable_marker
 
 
 class Expr:

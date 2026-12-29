@@ -121,9 +121,9 @@ the static part of H4: every indirect lender of a `borrows+mutates` slot has
 mode `mutates` or `borrows+mutates`.
 
 Each slot has an optional `[cloneable]` marker. A slot is **cloneable**
-when it has this marker or its mode is `shares` or `borrows+shares`; the
-`[cloneable]` marker is unnecessary for shared slots. A shape is cloneable when
-it has no `borrows+mutates` slot and every `mutates` slot is a cloneable slot.
+exactly when it has this marker. A shape is cloneable when it has no
+`borrows+mutates` slot and every persistent slot, whether `mutates` or
+`shares`, is a cloneable slot.
 
 A cloneable slot promises that its target node is cloneable. Cloneability is
 defined dynamically below; the targets of other slots are not statically known
@@ -137,8 +137,8 @@ checker-computed `[cloneable]` flag. For example:
 
     Δ = r : mutates @ %Branch [cloneable],
         x : borrows from r @ %Branch [cloneable],
-        y : shares @ %Leaf [cloneable],
-        z : borrows from y @ %Leaf [cloneable]
+        y : shares @ %Leaf,
+        z : borrows from y @ %Leaf
 
 A binding annotated `@ τ` asserts that its target node has symbol τ; without
 an annotation the symbol is unknown.
@@ -147,7 +147,7 @@ As in a shape:
 
 - Loan names always have a lender, and persistent names never do.
 - A binding flagged `[cloneable]` asserts that its target node is cloneable.
-  Bindings of mode `shares` or `borrows+shares` are always flagged.
+  Its mode does not by itself determine the flag.
 - Every indirect lender of a `borrows+mutates` name has mode `mutates` or
   `borrows+mutates`.
 
@@ -324,14 +324,12 @@ Thus K(v) is precisely the clone precondition of
 anywhere in the mutable region that recursive cloning would copy and along
 any supporting persistent path that crosses a `shares` boundary.
 
-The continuation machine maintains three cloneability invariants at command
+The continuation machine maintains two cloneability invariants at command
 boundaries:
 
-1. **(I1) Shared values are cloneable.** Every shared node (reachable from a
-   mutator by a persistent path containing a `shares` edge) satisfies K.
-2. **(I2) Cloneable slots target cloneable nodes.** For every node, the target
+1. **(I2) Cloneable slots target cloneable nodes.** For every node, the target
    of each cloneable slot of its symbol satisfies K.
-3. **(I3) Flagged bindings are sound.** Every binding in Δ flagged cloneable
+2. **(I3) Flagged bindings are sound.** Every binding in Δ flagged cloneable
    targets a node satisfying K.
 
 Initial machine states are assumed to satisfy these invariants. The loan
@@ -478,9 +476,8 @@ For every program accepted by the loan checker:
    in the heap rather than being silently discharged.
 4. Every completed primitive step preserves H1–H5, and every operation
    boundary preserves shape correspondence, sound annotations and flags, and
-   the three cloneability invariants. In particular, clone never fails a
-   precondition once started, and `fix` never makes a non-cloneable value
-   shared.
+   the two cloneability invariants. In particular, clone never fails a
+   precondition once started. Sharing does not imply cloneability.
 5. Execution may get stuck only because `guess` observes a different symbol
    from the one guessed, or because a jump finds no matching case. It never
    attempts an operation whose binding-context precondition is false, never
@@ -529,8 +526,8 @@ the command is checked in the updated Δ. The rules are:
   annotated `@ τ`, and shape(τ) to have slot s. The modes of y and s and their
   mutably-clear or leaf conditions must satisfy the heap dereference rule for
   L. Add a borrower `x : L` of y with no symbol annotation, flagged when
-  flag(y) holds, slot s is cloneable, or L is `borrows+shares`. The slot case
-  uses invariant I2: a cloneable slot targets a cloneable node.
+  flag(y) holds or slot s is cloneable. The slot case uses invariant I2: a
+  cloneable slot targets a cloneable node.
 - **Swap.** `let x = swap y at s with z` requires y to be a leaf
   `borrows+mutates` binding annotated `@ τ`, and s to be a persistent leaf
   slot of shape(τ), with mode μ. It also requires z to be a leaf persistent
@@ -540,8 +537,7 @@ the command is checked in the updated Δ. The rules are:
   cloneable. Binding y is unchanged.
 - **Demotion, fix, and share.** Each requires the corresponding heap
   primitive's precondition and makes the same change to y, preserving y's
-  flag and symbol annotation. In addition, `fix y` requires y to be flagged
-  cloneable.
+  flag and symbol annotation.
 - **Discard.** `discard y` requires a loan binding. Remove y, splice its
   borrowers onto its lender, and keep their flags and symbol annotations. It
   does not apply to a `shares` pointer.
@@ -574,7 +570,7 @@ annotated binding targets a node of its annotated symbol.
 
 **Theorem (Loan-checker soundness).** Let Π be a well-moded program. Start at
 an operation boundary satisfying H1–H5, the context, shape, and symbol
-invariants, and I1–I3. Then every later boundary satisfies the same
+invariants, and I2–I3. Then every later boundary satisfies the same
 invariants, every executed instruction meets its heap preconditions, and
 execution can get stuck only at a wrong `guess` or a missing jump case.
 
@@ -588,16 +584,6 @@ from u to v, then K(v). In particular, if K(u) and f ∈ Fᵤ, then K(tgt(f)).
 every persistent node reachable from v is also persistent-reachable from u.
 For f ∈ Fᵤ, use f itself when f is persistent, or H3's supporting persistent
 path from u to tgt(f) when f is a loan. ∎
-
-**Invariant I1.** Only `fix` can make a previously mutable node shared.
-`share` upgrades a `borrows+shares` loan whose target H3 already makes shared.
-Construction and clone move or duplicate `shares` edges to already shared
-targets, swap replaces one persistent slot by another edge of the same mode,
-`drop` never makes a node shared, and `pivot` only reverses a `mutates` edge.
-For `fix y`, the rule requires flag(y), so I3 gives K(v). The propagation lemma
-then gives K for every node persistent-reachable from v, which is exactly the
-set newly reached through the new `shares` edge. Thus every shared node
-satisfies K.
 
 **Invariant I2.** Construction gives every cloneable slot of τ a flagged
 binding, so I3 gives K for each such target. Clone preserves slot structure
@@ -617,11 +603,11 @@ preserve the targets of flagged bindings, remove their binding, or copy an
 existing flag, so their obligations follow directly from I3 before the step.
 For `deref`, flag(y) gives K for y's target and hence, by H3 and propagation,
 for slot s's target; a cloneable slot s gives the same conclusion directly by
-I2; and if L is `borrows+shares`, that target is shared and I1 gives K.
+I2.
 Construction flags its fresh binding only for a cloneable shape: then
-there is no `borrows+mutates` slot, every `mutates` slot has a flagged source
-binding and hence a K target, and every `shares` slot has a shared target
-satisfying K by I1. Thus the fresh node is K. Clone requires a flagged source,
+there is no `borrows+mutates` slot and every persistent slot has a flagged
+source binding and hence a K target. Thus the fresh node is K. Clone requires
+a flagged source,
 so K(v) holds; item 5 of the Clone Correspondence Lemma gives K for the fresh
 copy. Swap removes z and adds x while leaving y unchanged. If y is flagged,
 the rule requires z to be flagged, so I3 gives K for the replacement target;
@@ -639,9 +625,9 @@ the borrower's target. At a pivot, the slot-name bindings from shape(σ)
 follow the same argument, with I2 supplying K for the targets of cloneable
 slots of the former node u. The reverse binding z is flagged only when
 shape(τ) is cloneable. Then there is no `borrows+mutates` slot, every
-`mutates` slot is cloneable, and every `shares` slot targets a shared node;
-before the pivot, Γ ⊨ τ maps each cloneable slot to a flagged binding, so I3
-gave K for its target. Hence the new node m satisfies K and z is sound.
+persistent slot is cloneable, and before the pivot Γ ⊨ τ maps each cloneable
+slot to a flagged binding, so I3 gave K for its target. Hence the new node m
+satisfies K and z is sound.
 `drop` removes its binding; any internal relabelling when it removes the last
 share owner stays inside the composite operation and never enters Δ. Thus
 every flagged binding remains sound.

@@ -97,6 +97,9 @@ CLONE_PAIR = Shape(
     ),
 )
 SHARED_ONE = Shape("%SharedOne", (SlotDecl("v", shares()),))
+CLONE_SHARED_ONE = Shape(
+    "%CloneSharedOne", (SlotDecl("v", shares(), True),)
+)
 WRAP = Shape(
     "%Wrap",
     (
@@ -157,7 +160,8 @@ def test_shape_cloneability() -> None:
     assert Shape("%Empty", ()).cloneable
     assert not PAIR.cloneable
     assert CLONE_PAIR.cloneable
-    assert SHARED_ONE.cloneable
+    assert not SHARED_ONE.cloneable
+    assert CLONE_SHARED_ONE.cloneable
     assert WRAP.cloneable
     assert not Shape(
         "%MutableLoan",
@@ -190,8 +194,7 @@ def test_validate_context_rules() -> None:
                 "y": binding(borrows("x")),
             }
         )
-    with pytest.raises(ContinuationError, match="cloneable mode"):
-        validate_context({"s": binding(shares(), None, False)})
+    validate_context({"s": binding(shares(), None, False)})
     with pytest.raises(ContinuationError, match="non-mutable ancestor"):
         validate_context(
             {
@@ -233,7 +236,7 @@ def test_shape_context_and_realization() -> None:
     ctx = shape_context(shape, selector="view", target_symbol="%Leaf")
     assert ctx["root"].cloneable
     assert ctx["view"].cloneable
-    assert ctx["shared"].cloneable
+    assert not ctx["shared"].cloneable
     assert ctx["view"].symbol == "%Leaf"
     assert ctx["root"].symbol is None
 
@@ -468,9 +471,9 @@ def test_deref_rules() -> None:
     got = apply_op(ctx, DerefOp("x", "src", "m", B), mapping)
     assert got["x"] == binding(borrows("src"), None, False)
     got = apply_op(ctx, DerefOp("x", "src", "bs", B), mapping)
-    assert got["x"].cloneable
+    assert not got["x"].cloneable
     got = apply_op(ctx, DerefOp("x", "src", "s", BS), mapping)
-    assert got["x"] == binding(borrows_shares("src"), None, True)
+    assert got["x"] == binding(borrows_shares("src"), None, False)
     got = apply_op(ctx, DerefOp("x", "src", "bs", BS), mapping)
     assert got["x"].mode.kind is BS
 
@@ -715,6 +718,8 @@ def test_demote_fix_and_share_rules() -> None:
     assert got["bs"] == binding(borrows("s"), "%Leaf", True)
     got = apply_op({"m": binding(mutates(), "%Leaf", True)}, FixOp("m"), mapping)
     assert got["m"] == binding(shares(), "%Leaf", True)
+    got = apply_op({"m": binding(mutates(), "%Leaf")}, FixOp("m"), mapping)
+    assert got["m"] == binding(shares(), "%Leaf", False)
     got = apply_op(
         {"s": binding(shares(), None, True),
          "bs": binding(borrows_shares("s"), None, True)},
@@ -722,6 +727,13 @@ def test_demote_fix_and_share_rules() -> None:
         mapping,
     )
     assert got["bs"] == binding(shares(), None, True)
+    got = apply_op(
+        {"s": binding(shares(), None),
+         "bs": binding(borrows_shares("s"), None)},
+        ShareOp("bs"),
+        mapping,
+    )
+    assert got["bs"] == binding(shares(), None, False)
 
     with pytest.raises(ContinuationError, match="requires a strong loan"):
         apply_op({"r": binding(borrows("m"))}, DemoteOp("r"), mapping)
@@ -732,8 +744,8 @@ def test_demote_fix_and_share_rules() -> None:
             DemoteOp("bm"),
             mapping,
         )
-    with pytest.raises(ContinuationError, match="target must be cloneable"):
-        apply_op({"m": binding(mutates(), None, False)}, FixOp("m"), mapping)
+    got = apply_op({"m": binding(mutates(), None, False)}, FixOp("m"), mapping)
+    assert got["m"] == binding(shares(), None, False)
     with pytest.raises(ContinuationError, match="requires a mutates binding"):
         apply_op({"x": binding(shares(), None, True)}, FixOp("x"), mapping)
     with pytest.raises(ContinuationError, match="requires a borrows\\+shares"):
