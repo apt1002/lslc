@@ -158,7 +158,7 @@ class SourceChecker:
     def fail(self, message: str) -> SourceCheckError:
         return SourceCheckError(message)
 
-    def fresh_name(self, prefix: str = "$t") -> str:
+    def fresh_name(self, prefix: str = "~t") -> str:
         self.counter += 1
         return f"{prefix}{self.counter}"
 
@@ -1243,7 +1243,7 @@ class SourceChecker:
             for name in captured_names
         }
         call_symbol = self.fresh_symbol("%Call")
-        retval_name = self.fresh_name("$retval")
+        retval_name = self.fresh_name("~retval")
         captured_shape = self._shape_from_bindings(
             call_symbol,
             captured_names,

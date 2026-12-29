@@ -912,3 +912,10 @@
   `Borrow`, and `Share` AST forms, so the source checker and compiler are
   unchanged. Updated parser and source-checker tests and both lambda-level
   design documents.
+
+### Continuation-local name sigil
+
+- Changed the compiler-generated continuation-local name sigil from `$` to
+  `~` (`~t1`, `~retval1`). Continuation symbols continue to start with `%`.
+- This frees `$` to denote `shares` and the `share` operation in concrete
+  continuation syntax without making generated local names ambiguous.

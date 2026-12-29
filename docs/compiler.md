@@ -98,9 +98,9 @@ source method name twice.
 ### Compiler-generated control shapes
 
 The compiler uses the following generated symbols in addition to source object
-symbols and method symbols. Generated identifiers start with `%`, `$`, or are
-otherwise disjoint from source object names (source identifiers start with a
-letter or underscore).
+symbols and method symbols. Generated symbol names start with `%`, generated
+continuation-local names start with `~`, and both are disjoint from source
+identifiers (which start with a letter or underscore).
 
 - `%Empty` has no slots. It is the reverse-mutator shape used after a pivot.
 - `%Unset` has no slots. It is the placeholder initially stored in every

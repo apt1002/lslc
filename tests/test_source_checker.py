@@ -37,7 +37,10 @@ def test_minimal_program_and_compiler_artifacts() -> None:
     )
     symbols = {shape.symbol for shape in compilation.continuation.shapes}
     assert {"Nil", "%Empty", "%Unset"} <= symbols
-    assert compilation.format()
+    formatted = compilation.format()
+    assert formatted
+    assert "~t" in formatted
+    assert "$" not in formatted
     assert compilation.source.objects[0].name == "Nil"
 
 
