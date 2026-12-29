@@ -157,7 +157,6 @@ class SourceChecker:
         self.method_infos: list[MethodInfo] = []
         self.methods_by_object: dict[str, dict[str, MethodInfo]] = {}
         self.method_symbols: dict[MethodSignature, str] = {}
-        self._base_shapes_ready = False
 
     def fail(self, message: str) -> SourceCheckError:
         return SourceCheckError(message)
@@ -393,8 +392,6 @@ class SourceChecker:
                     )
                 self.method_infos.append(info)
                 self.methods_by_object[obj.name][decl.name] = info
-        self._base_shapes_ready = True
-
     def _build_object_shape(self, obj: ObjectDecl) -> Shape:
         seen: dict[str, int] = {}
         slots: list[SlotDecl] = []
@@ -626,9 +623,8 @@ class SourceChecker:
             expected = self._expected_for_binder(term.mode, state)
 
             def after_expr(value: Value, next_state: State) -> Command:
-                del value
                 next_state = next_state.clone()
-                next_state.env[term.name] = helper_value[0]
+                next_state.env[term.name] = value.name
                 return self._compile_term(
                     term.body,
                     next_state,
@@ -636,21 +632,47 @@ class SourceChecker:
                     description=description,
                 )
 
-            helper_value: list[str] = [""]
-
-            def after_expr_bound(value: Value, next_state: State) -> Command:
-                helper_value[0] = value.name
-                return after_expr(value, next_state)
-
             return self._eval_expr(
                 term.expr,
                 state,
                 expected,
                 consume=True,
-                finish=after_expr_bound,
+                finish=after_expr,
                 description=f"initializer for {term.name}",
             )
         if isinstance(term, DropThen):
+            if isinstance(term.source, Var):
+                if term.source.name not in state.env:
+                    raise self.fail(
+                        f"{description}: unknown variable "
+                        f"{term.source.name!r}"
+                    )
+                runtime = state.env[term.source.name]
+                live = state.bindings[runtime]
+                ops: list[Op] = []
+                next_state = self._emit(
+                    state,
+                    ops,
+                    (
+                        DiscardOp(runtime)
+                        if live.binding.mode.is_loan
+                        else DropOp(runtime)
+                    ),
+                    context="drop statement",
+                )
+                next_state.env = {
+                    name: target
+                    for name, target in next_state.env.items()
+                    if target != runtime
+                }
+                body = self._compile_term(
+                    term.body,
+                    next_state,
+                    boundary,
+                    description=description,
+                )
+                return prepend_ops(ops, body)
+
             def after_drop(value: Value, next_state: State) -> Command:
                 ops: list[Op] = []
                 if value.live.binding.mode.is_loan:
@@ -784,6 +806,9 @@ class SourceChecker:
                 name: live.binding.symbol
                 for name, live in next_state.bindings.items()
             }
+            captured_paths = {
+                name: live.path for name, live in next_state.bindings.items()
+            }
             env = dict(next_state.env)
             env[term.binder] = value.name
             frame_symbol = self.fresh_symbol("%Match")
@@ -815,6 +840,13 @@ class SourceChecker:
                 DropOp(old_name),
                 context="match reverse binding cleanup",
             )
+            for name, path in captured_paths.items():
+                if name not in next_state.bindings:
+                    continue
+                binding = next_state.bindings[name].binding
+                if binding.mode.is_persistent:
+                    path = None
+                next_state.bindings[name] = LiveBinding(binding, path)
             next_state.env = env
             for arm in term.arms:
                 arm_state = next_state.clone()
@@ -1125,48 +1157,6 @@ class SourceChecker:
             cursor = lender
         return ("persistent", None)
 
-    def _ret_chain(self, shape: Shape) -> list[str]:
-        ret_slots = [
-            slot.name
-            for slot in shape.slots
-            if slot.mode.is_loan and self._loan_origin(shape, slot.name)[0] == "ret"
-        ]
-        if not ret_slots:
-            return []
-        roots = [
-            name
-            for name in ret_slots
-            if shape.slot_map[name].mode.lender == "ret"
-        ]
-        if len(roots) != 1:
-            raise self.fail(
-                "method signature has multiple loan roots below ret; "
-                "this compiler version supports one loan chain from ret"
-            )
-        children: dict[str, list[str]] = {}
-        for name in ret_slots:
-            lender = shape.slot_map[name].mode.lender
-            if lender != "ret":
-                assert lender is not None
-                children.setdefault(lender, []).append(name)
-        for parent, kids in children.items():
-            if len(kids) != 1:
-                raise self.fail(
-                    f"method frame loan slot {parent!r} has multiple loan "
-                    f"children; this compiler version supports a single chain"
-                )
-        chain: list[str] = []
-        cursor: str | None = roots[0]
-        while cursor is not None:
-            chain.append(cursor)
-            next_names = children.get(cursor, [])
-            cursor = next_names[0] if next_names else None
-        if set(chain) != set(ret_slots):
-            raise self.fail(
-                "method signature loan slots below ret do not form one chain"
-            )
-        return chain
-
     def _replay_path(
         self,
         state: State,
@@ -1400,6 +1390,23 @@ class SourceChecker:
 
         relative_paths: dict[str, tuple[PathStep, ...]] = {}
         reconstruct_sources: dict[str, Value] = {}
+        replayed_bindings: set[str] = set()
+        mutable_root_names = [
+            name
+            for name in ret_children.get("ret", [])
+            if frame_shape.slot_map[name].mode.kind
+            is ModeKind.BORROWS_MUTATES
+        ]
+        if len(ret_children.get("ret", [])) > 1 and mutable_root_names:
+            raise self.fail(
+                f"{description}: multiple return-supported frame loans "
+                f"cannot include an affine mutable loan"
+            )
+        mutable_root_value = (
+            ret_operands[mutable_root_names[0]]
+            if mutable_root_names
+            else None
+        )
         path_state = current
         for slot_name in ret_slots:
             slot = frame_shape.slot_map[slot_name]
@@ -1434,6 +1441,7 @@ class SourceChecker:
                 description,
             )
             relative_paths[slot_name] = path
+            replayed_bindings.update(value.name for value in intermediates)
             for value in intermediates:
                 if value.name in persistent_trees:
                     raise self.fail(
@@ -1447,6 +1455,27 @@ class SourceChecker:
                 )
                 if not keep_copyable_source:
                     reconstruct_sources[value.name] = value
+
+        if mutable_root_value is not None:
+            if mutable_root_value.name not in path_state.bindings:
+                raise self.fail(
+                    f"{description}: mutable return-supported operand is "
+                    f"missing from the binding context"
+                )
+            mutable_tree = descendants(
+                path_state.ir_ctx(),
+                mutable_root_value.name,
+            )
+            extras = mutable_tree - replayed_bindings
+            if extras:
+                listed = ", ".join(sorted(extras))
+                raise self.fail(
+                    f"{description}: mutable return-supported loan overlaps "
+                    f"existing loans ({listed}); drop them before the call"
+                )
+            for name in mutable_tree:
+                live = path_state.bindings[name]
+                reconstruct_sources[name] = Value(name, live)
 
         for name in reconstruct_sources:
             if name in persistent_trees or name in frame_source_names:
@@ -1667,17 +1696,6 @@ class SourceChecker:
 
         roots = ret_children.get("ret", [])
         if roots:
-            mutable_roots = [
-                name
-                for name in roots
-                if frame_shape.slot_map[name].mode.kind
-                is ModeKind.BORROWS_MUTATES
-            ]
-            if len(roots) > 1 and mutable_roots:
-                raise self.fail(
-                    f"{description}: multiple return-supported frame loans "
-                    f"cannot include an affine mutable loan"
-                )
             if len(roots) == 1:
                 root_slot_name = roots[0]
                 root_slot = frame_shape.slot_map[root_slot_name]
@@ -1888,11 +1906,7 @@ class SourceChecker:
             resume_state.bindings[retval_name],
         )
         self._check_expected(result_value, expected, description)
-        resumed = self._compile_resumed(
-            finish,
-            result_value,
-            resume_state,
-        )
+        resumed = finish(result_value, resume_state)
         resume_command = prepend_ops(resume_ops, resumed)
         self.add_case(
             Case(
@@ -1903,11 +1917,6 @@ class SourceChecker:
             )
         )
         return setup_command
-
-    def _compile_resumed(
-        self, finish: Finish, value: Value, state: State
-    ) -> Command:
-        return finish(value, state)
 
     def _eval_slot_access(
         self,
