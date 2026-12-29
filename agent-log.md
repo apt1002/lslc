@@ -846,3 +846,20 @@
   tests that relied on the built-in operation. Method-signature identity now
   contains only modes, lender positions, and the return mode, so it no longer
   varies with cloneability flags.
+
+### Cloneability decision: adopt `no-clone`
+
+- Compared the `no-clone` and `all-clone` experiments and selected `no-clone`
+  for `main`. `no-clone` removes cloneability tracking from the continuation
+  and lambda levels while retaining the heap-level clone/drop library and its
+  Clone Correspondence Lemma.
+- The `all-clone` alternative would have made every source value satisfy K,
+  forcing source objects to reject `borrows+mutates` captures and retaining
+  cloneability invariants in the continuation checker. The chosen design
+  leaves cloning to a higher-level `Clone` trait or ordinary methods.
+- The intended mechanism for invoking such a method without a statically
+  known receiver symbol is indirect dispatch. The current core still requires
+  a known receiver symbol for method calls; restoring indirect dispatch is
+  recorded in `plan.md` and the open questions in `docs/lambda-calculus.md`.
+- Fast-forwarded `main` to `no-clone` at `f71c6ed` and kept `all-clone` at
+  `c465651` as an experiment branch.

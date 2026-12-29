@@ -755,7 +755,10 @@ incomplete and has explicit static restrictions:
   Method calls, slot selection, and `swap` reject an unannotated receiver
   rather than adding a run-time shape guard. Construction, case matching, and
   explicit `guess` are the ways to establish a symbol. A method call result is
-  deliberately unannotated until a caller uses `guess` or `match`.
+  deliberately unannotated until a caller uses `guess` or `match`. A future
+  indirect-dispatch mechanism is intended to lift this restriction for trait
+  or method calls such as `clone`, while slot selection and `swap` continue
+  to require known shapes.
 - **Persistent call operands are moved as whole trees.** Outstanding loans
   below a persistent operand must be represented by matching loan slots of the
   invocation frame. Otherwise the call is rejected rather than serializing a

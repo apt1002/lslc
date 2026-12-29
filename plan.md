@@ -22,6 +22,9 @@ Repository layout:
 ## Continuation calculus
 - [done] Remove invariant I1 and explore removing built-in clone above the
   heap; see `docs/continuations.md` and `agent-log.md`.
+- [todo] Restore indirect dispatch so a method or trait call such as a
+  source-level `clone` can proceed without a statically known receiver
+  symbol; see `docs/lambda-calculus.md` and `docs/compiler.md`.
 - [done] Define `jump <symbol>.<slot>` to annotate the active mutator and
   dispatch on the target symbol of the slot, with explicit `pivot` and explicit
   reverse-binding cleanup; see `docs/continuations.md`.
@@ -44,9 +47,11 @@ Repository layout:
   scheduling built on `pivot`; see `docs/continuations.md`.
 
 ## Lambda calculus
-- [done] Remove built-in clone and cloneability annotations from the source
-  language; higher levels provide cloning through ordinary methods or a
-  `Clone` trait; see `docs/lambda-calculus.md` and `agent-log.md`.
+- [done] Choose the `no-clone` design for `main`: remove built-in clone and
+  cloneability annotations from the source language; higher levels provide
+  cloning through ordinary methods or a `Clone` trait, using indirect
+  dispatch for receivers whose symbol is not statically known; see
+  `docs/lambda-calculus.md` and `agent-log.md`.
 - [done] Specify source mode checking, generated continuation shapes and
   symbols, CPS lowering, left-to-right effect sequencing, slot swaps, and the
   method-call/return protocol; see `docs/compiler.md`.

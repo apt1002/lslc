@@ -258,7 +258,9 @@ before capture access, `swap`, or a further method call.
 core. `drop` could later move into a library built from lower-level operations.
 There is no built-in `clone` operation: a program may define an ordinary method
 named `clone`, and a higher-level language may enforce a uniform `Clone` trait
-above this calculus.
+above this calculus. The intended way to invoke such a trait method when the
+receiver's symbol is not statically known is indirect dispatch; the current
+checker still requires a known receiver symbol for method calls.
 
 There is no standalone lambda expression in this core. A function value is
 represented by an object with captures and an invocation method. The checker,
@@ -576,6 +578,9 @@ shape check.
 - How should a future type checker resolve a source method name to one of its
   method symbols, and how should it represent method availability and match
   exhaustiveness?
+- How should indirect dispatch be restored so trait or method calls, such as
+  a higher-level `Clone` method, work when the receiver's symbol is not
+  statically known?
 - Which symbol facts should a future type checker infer, so that explicit
   `guess` operations can be eliminated or reduced?
 - How should ground values, arithmetic, and payload types be introduced
