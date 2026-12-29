@@ -62,6 +62,10 @@ Repository layout:
   invocation frame's return continuation, removing lender positions and
   frame-supported loan lowering; see `docs/lambda-calculus.md`,
   `docs/compiler.md`, and `agent-log.md`.
+- [done] Use prefix mode markers (`*`, `$`, `&`, `&*`, `&$`) for lambda
+  calculus binders, method returns, loan expressions, and `$` sharing without
+  changing continuation-calculus syntax; see `docs/lambda-calculus.md` and
+  `agent-log.md`.
 - [todo] Design a richer static type checker for method resolution, match
   exhaustiveness, inferred symbol facts, and deep cloneability; see
   `docs/lambda-calculus.md`.

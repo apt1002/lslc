@@ -44,6 +44,13 @@ class Token:
 
 
 _PUNCTUATION = set("(){}[];:,=.")
+_MODE_PREFIXES = {
+    "*": ModeKind.MUTATES,
+    "$": ModeKind.SHARES,
+    "&": ModeKind.BORROWS,
+    "&*": ModeKind.BORROWS_MUTATES,
+    "&$": ModeKind.BORROWS_SHARES,
+}
 _RESERVED = {
     "object",
     "fn",
@@ -55,8 +62,6 @@ _RESERVED = {
     "is",
     "drop",
     "fix",
-    "share",
-    "borrow",
     "swap",
     "at",
     "with",
@@ -108,18 +113,25 @@ def lex(source: str) -> list[Token]:
             tokens.append(Token(ch, ch, line, column))
             advance()
             continue
+        if ch in "*$&":
+            start_line = line
+            start_column = column
+            if (
+                ch == "&"
+                and index + 1 < len(source)
+                and source[index + 1] in "*$"
+            ):
+                text = advance(2)
+            else:
+                text = advance()
+            tokens.append(Token(text, text, start_line, start_column))
+            continue
         if _is_word_start(ch):
             start = index
             start_line = line
             start_column = column
             while index < len(source) and _is_word_part(source[index]):
                 advance()
-            if index < len(source) and source[index] == "+":
-                lookahead = index + 1
-                if lookahead < len(source) and _is_word_start(source[lookahead]):
-                    advance()
-                    while index < len(source) and _is_word_part(source[index]):
-                        advance()
             text = source[start:index]
             tokens.append(Token("word", text, start_line, start_column))
             continue
@@ -171,37 +183,49 @@ class Parser:
 
     def expect_ident(self) -> str:
         token = self.current
-        if token.kind != "word" or token.text in _RESERVED or "+" in token.text:
+        if token.kind != "word" or token.text in _RESERVED:
             raise self.error("expected a user identifier")
         self.index += 1
         return token.text
 
     def expect_name(self) -> str:
         token = self.current
-        if token.kind != "word" or "+" in token.text:
+        if token.kind != "word":
             raise self.error("expected a name")
         self.index += 1
         return token.text
 
-    def parse_mode(self, *, allow_omitted_lender: bool) -> Mode:
-        word = self.expect_word()
-        try:
-            kind = ModeKind(word)
-        except ValueError as exc:
-            raise self.error(f"unknown mode {word!r}") from exc
+    def parse_mode_prefix(self) -> ModeKind:
+        token = self.current
+        kind = _MODE_PREFIXES.get(token.text)
+        if kind is None:
+            raise self.error("expected a mode prefix")
+        self.index += 1
+        return kind
+
+    def finish_binder(
+        self, kind: ModeKind, *, allow_omitted_lender: bool
+    ) -> Mode:
         if kind.is_persistent:
             return Mode(kind)
         if self.accept_text("from"):
-            if self.accept_text("self"):
-                lender = "self"
-            else:
-                lender = self.expect_ident()
+            lender = (
+                "self" if self.accept_text("self") else self.expect_ident()
+            )
             return Mode(kind, lender)
         if allow_omitted_lender:
             return Mode(kind)
         raise self.error(
             f"loan mode {kind.value!r} requires a 'from <lender>' clause"
         )
+
+    def parse_binder(self, *, allow_omitted_lender: bool) -> tuple[str, Mode]:
+        kind = self.parse_mode_prefix()
+        name = self.expect_ident()
+        mode = self.finish_binder(
+            kind, allow_omitted_lender=allow_omitted_lender
+        )
+        return name, mode
 
     def parse_program(self) -> Program:
         objects: list[ObjectDecl] = []
@@ -220,9 +244,9 @@ class Parser:
         captures: list[CaptureDecl] = []
         if not self.peek_text(")"):
             while True:
-                capture_name = self.expect_ident()
-                self.expect_text(":")
-                mode = self.parse_mode(allow_omitted_lender=False)
+                capture_name, mode = self.parse_binder(
+                    allow_omitted_lender=False
+                )
                 captures.append(CaptureDecl(capture_name, mode))
                 if not self.accept_text(";"):
                     break
@@ -238,24 +262,23 @@ class Parser:
 
     def parse_method(self) -> MethodDecl:
         self.expect_word("fn")
+        return_kind = self.parse_mode_prefix()
+        if not return_kind.is_persistent:
+            raise self.error("method return mode must be persistent")
         name = self.expect_ident()
         self.expect_text("(")
+        self_kind = self.parse_mode_prefix()
         self.expect_word("self")
-        self.expect_text(":")
-        self_mode = self.parse_mode(allow_omitted_lender=True)
+        self_mode = self.finish_binder(
+            self_kind, allow_omitted_lender=True
+        )
         params: list[ParamDecl] = []
         while self.accept_text(","):
             if self.peek_text(")"):
                 break
-            param_name = self.expect_ident()
-            self.expect_text(":")
-            mode = self.parse_mode(allow_omitted_lender=True)
+            param_name, mode = self.parse_binder(allow_omitted_lender=True)
             params.append(ParamDecl(param_name, mode))
         self.expect_text(")")
-        self.expect_text(":")
-        return_mode = self.parse_mode(allow_omitted_lender=False)
-        if not return_mode.is_persistent:
-            raise self.error("method return mode must be persistent")
         self.expect_text("{")
         body = self.parse_term()
         self.expect_text("}")
@@ -263,16 +286,14 @@ class Parser:
             name,
             self_mode,
             tuple(params),
-            ReturnDecl(return_mode),
+            ReturnDecl(Mode(return_kind)),
             body,
         )
 
     def parse_term(self) -> Term:
         if self.peek_text("let"):
             self.expect_word("let")
-            name = self.expect_ident()
-            self.expect_text(":")
-            mode = self.parse_mode(allow_omitted_lender=False)
+            name, mode = self.parse_binder(allow_omitted_lender=False)
             self.expect_text("=")
             expr = self.parse_expr()
             self.expect_text(";")
@@ -318,19 +339,11 @@ class Parser:
         if self.peek_text("fix"):
             self.expect_word("fix")
             return Fix(self.parse_expr())
-        if self.peek_text("share"):
-            self.expect_word("share")
+        if self.peek_text("$"):
+            self.index += 1
             return Share(self.parse_expr())
-        if self.peek_text("borrow"):
-            self.expect_word("borrow")
-            kind_word = self.expect_word()
-            try:
-                kind = ModeKind(kind_word)
-            except ValueError as exc:
-                raise self.error(f"unknown loan mode {kind_word!r}") from exc
-            if not kind.is_loan:
-                raise self.error("'borrow' requires a loan mode")
-            self.expect_text("from")
+        if self.current.text in ("&", "&*", "&$"):
+            kind = self.parse_mode_prefix()
             return Borrow(kind, self.parse_expr())
         if self.peek_text("swap"):
             self.expect_word("swap")
@@ -354,7 +367,7 @@ class Parser:
         return expr
 
     def parse_primary(self) -> Expr:
-        if self.current.kind == "word" and "+" not in self.current.text:
+        if self.current.kind == "word":
             if (
                 self.current.text in _RESERVED
                 and self.current.text != "self"

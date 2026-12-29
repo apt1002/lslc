@@ -33,15 +33,15 @@ def test_parse_complete_object_and_term_forms() -> None:
         """
         // A comment is ignored by the lexer.
         object C (
-            a : mutates;
-            b : borrows from a
+            *a;
+            &b from a
         ) {
-            fn M (
-                self : borrows,
-                x : mutates,
-                y : borrows,
-            ) : shares {
-                let q : borrows from self = borrow borrows from self;
+            fn $M (
+                &*self,
+                *x,
+                &y,
+            ) {
+                let &q from self = &self;
                 drop q;
                 guess x is C;
                 match y as z {
@@ -50,7 +50,7 @@ def test_parse_complete_object_and_term_forms() -> None:
                 }
             }
         }
-        swap x at b with share y;
+        swap x at b with $y;
         """
     )
     assert len(program.objects) == 1
@@ -63,8 +63,9 @@ def test_parse_complete_object_and_term_forms() -> None:
 
     method = obj.methods[0]
     assert method.name == "M"
-    assert method.self_mode.kind is ModeKind.BORROWS
+    assert method.self_mode.kind is ModeKind.BORROWS_MUTATES
     assert method.self_mode.lender is None
+    assert method.params[0].mode.kind is ModeKind.MUTATES
     assert method.params[1].mode.lender is None
     assert method.return_decl.mode.kind is ModeKind.SHARES
 
@@ -72,6 +73,8 @@ def test_parse_complete_object_and_term_forms() -> None:
     assert isinstance(body, Let)
     assert isinstance(body.expr, Borrow)
     assert body.expr.kind is ModeKind.BORROWS
+    assert body.mode.kind is ModeKind.BORROWS
+    assert body.mode.lender == "self"
     assert isinstance(body.body, DropThen)
     assert isinstance(body.body.body, Guess)
     assert isinstance(body.body.body.body, Match)
@@ -94,9 +97,9 @@ def test_parse_complete_object_and_term_forms() -> None:
 def test_parse_prefix_and_postfix_expressions() -> None:
     program = parse(
         """
-        let a : mutates = fix Box(Nil());
-        let b : shares = share borrow borrows+shares from a;
-        let c : mutates = a.f.g(borrow borrows from a).h;
+        let *a = fix Box(Nil());
+        let $b = $&$a;
+        let *c = a.f.g(&a).h;
         drop a.g;
         drop c;
         c
@@ -104,9 +107,11 @@ def test_parse_prefix_and_postfix_expressions() -> None:
     )
     first = program.term
     assert isinstance(first, Let)
+    assert first.mode.kind is ModeKind.MUTATES
     assert isinstance(first.expr, Fix)
     second = first.body
     assert isinstance(second, Let)
+    assert second.mode.kind is ModeKind.SHARES
     assert isinstance(second.expr, Share)
     borrow = second.expr.source
     assert isinstance(borrow, Borrow)
@@ -128,11 +133,86 @@ def test_parse_prefix_and_postfix_expressions() -> None:
     assert isinstance(third.body.body.source, Var)
 
 
+def test_parse_all_mode_prefixes() -> None:
+    program = parse(
+        """
+        object C (*a; $b; &c from a; &*d from a; &$e from a) {
+            fn $M(&self, $x, &y, &*z, &$w) { Nil() }
+        }
+        let *a = Nil();
+        let $b = fix a;
+        let &c from a = &a;
+        let &*d from a = &*a;
+        let &$e from a = &$a;
+        $a
+        """
+    )
+    obj = program.objects[0]
+    assert [
+        (capture.name, capture.mode.kind, capture.mode.lender)
+        for capture in obj.captures
+    ] == [
+        ("a", ModeKind.MUTATES, None),
+        ("b", ModeKind.SHARES, None),
+        ("c", ModeKind.BORROWS, "a"),
+        ("d", ModeKind.BORROWS_MUTATES, "a"),
+        ("e", ModeKind.BORROWS_SHARES, "a"),
+    ]
+    method = obj.methods[0]
+    assert method.self_mode.kind is ModeKind.BORROWS
+    assert [param.mode.kind for param in method.params] == [
+        ModeKind.SHARES,
+        ModeKind.BORROWS,
+        ModeKind.BORROWS_MUTATES,
+        ModeKind.BORROWS_SHARES,
+    ]
+    assert all(param.mode.lender is None for param in method.params)
+
+    bindings = []
+    term = program.term
+    while isinstance(term, Let):
+        expr_kind = None
+        if isinstance(term.expr, Borrow):
+            expr_kind = term.expr.kind
+        bindings.append(
+            (
+                term.name,
+                term.mode.kind,
+                term.mode.lender,
+                type(term.expr),
+                expr_kind,
+            )
+        )
+        term = term.body
+    assert isinstance(term, ExprTerm)
+    assert isinstance(term.expr, Share)
+    assert isinstance(term.expr.source, Var)
+    assert bindings == [
+        ("a", ModeKind.MUTATES, None, Construct, None),
+        ("b", ModeKind.SHARES, None, Fix, None),
+        ("c", ModeKind.BORROWS, "a", Borrow, ModeKind.BORROWS),
+        (
+            "d",
+            ModeKind.BORROWS_MUTATES,
+            "a",
+            Borrow,
+            ModeKind.BORROWS_MUTATES,
+        ),
+        (
+            "e",
+            ModeKind.BORROWS_SHARES,
+            "a",
+            Borrow,
+            ModeKind.BORROWS_SHARES,
+        ),
+    ]
+
+
 def test_clone_is_an_ordinary_method_name() -> None:
     program = parse(
         """
-        object C (x : mutates) {
-            fn clone(self : borrows+mutates) : mutates { C(self.x) }
+        object C (*x) {
+            fn *clone(&*self) { C(self.x) }
         }
         C(Nil()).clone()
         """
@@ -148,13 +228,18 @@ def test_clone_is_an_ordinary_method_name() -> None:
 @pytest.mark.parametrize(
     ("source", "fragment"),
     [
-        ("object C (x : mutates) {", "expected '}'"),
-        ("object C (x : borrows) { }", "requires a 'from <lender>' clause"),
-        ("object C () { fn M(self : mutates) : borrows { return Nil() } }", "requires a 'from <lender>' clause"),
-        ("object C () { } borrow bogus from x", "unknown loan mode"),
-        ("object C () { } borrow mutates from x", "requires a loan mode"),
-        ("let x : mutates = @; x", "unexpected character"),
-        ("let x mutates = Nil(); x", "expected ':'"),
+        ("object C (*x) {", "expected '}'"),
+        ("object C (&x) { }", "requires a 'from <lender>' clause"),
+        (
+            "object C () { fn &M() { return Nil() } }",
+            "method return mode must be persistent",
+        ),
+        ("object C () { fn M(*self) { Nil() } }", "expected a mode prefix"),
+        ("object C () { } &", "expected an expression"),
+        ("object C () { } *x", "expected an expression"),
+        ("let x : mutates = Nil(); x", "expected a mode prefix"),
+        ("let *x = @; x", "unexpected character"),
+        ("let *x Nil(); x", "expected '='"),
         ("match x as y { C return Nil() }", "expected '->'"),
         ("guess x C; x", "expected 'is'"),
         ("swap x at s x", "expected 'with'"),

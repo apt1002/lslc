@@ -43,9 +43,10 @@ only continuation-level names, shapes, nodes, edges, and control cases.
 
 ### Capture shapes
 
-For `object C (c₁ : μ₁; ...; cₙ : μₙ)`, the compiler validates that
-capture names are distinct, none is `self`, and every loan lender is an
-earlier capture. It declares the continuation shape
+For a source object declaration with capture binders `c₁; ...; cₙ`, for
+example `object C (*c₁; &c₂ from c₁)`, the compiler validates that capture
+names are distinct, none is `self`, and every loan lender is an earlier
+capture. It declares the continuation shape
 
     shape C { c₁ : μ₁; ...; cₙ : μₙ }
 
@@ -54,15 +55,17 @@ requirement of `validate_shape` is met.
 
 ### Method signatures and symbols
 
-A method declaration has a source name `M`, a receiver mode, parameter modes,
-and a persistent return mode ρ. The compiler canonicalizes the signature as:
+A method declaration has a source name `M`, a mode-prefixed receiver and
+parameter list, and a persistent return prefix `*` or `$` giving return mode
+ρ. The compiler canonicalizes the signature as:
 
 - the ordered list of mode kinds for `self` and each parameter; and
 - the return mode kind.
 
-A method-signature loan must omit its `from` clause; every such loan borrows
-directly from the frame's `ret` slot. Explicit lenders such as `from self` or
-`from pᵢ` are rejected, so no lender position appears in the signature.
+A method-signature loan binder, such as `&self` or `&*x`, must omit its `from`
+clause; every such loan borrows directly from the frame's `ret` slot. Explicit
+lenders such as `&self from self` or `&x from pᵢ` are rejected, so no lender
+position appears in the signature.
 
 Equal signatures share one generated method symbol `m = %Mk`. The first
 declaration with that signature creates:
@@ -195,15 +198,15 @@ reached through a jump rather than through a direct callback.
 
 ### `let`
 
-`let x : μ = e; t` requires `x` to be fresh in `ρ`. For a persistent μ, the
-expected condition is the exact mode with no lender; for a loan μ, the source
-must name an explicit lender `l` in `ρ`, and the expected condition is μ with
-the runtime binding of `l` as lender. The initializer is evaluated with
-consumption enabled. On success, `x` is entered in `ρ` pointing at the
-resulting runtime name, and `t` is compiled in the extended state. No source
-binding is copied unless the initializer is a variable use of a copyable loan
-in the consuming position (S2); a fresh expression result is moved directly
-into the binder.
+`let binder = e; t`, with a persistent prefix such as `*x` or `$x`, requires
+`x` to be fresh in `ρ`; its expected condition is the exact mode with no
+lender. For a loan binder such as `&x from l`, the source must name an explicit
+lender `l` in `ρ`, and the expected condition is the binder's mode with the
+runtime binding of `l` as lender. The initializer is evaluated with consumption
+enabled. On success, `x` is entered in `ρ` pointing at the resulting runtime
+name, and `t` is compiled in the extended state. No source binding is copied
+unless the initializer is a variable use of a copyable loan in the consuming
+position (S2); a fresh expression result is moved directly into the binder.
 
 ### `drop e; t`
 
@@ -331,22 +334,23 @@ so the result is spliced onto the persistent receiver. The result is a loan
 with mode `L` and lender equal to the receiver's runtime binding, and is checked
 against the original expected condition.
 
-### `borrow`, `fix`, and `share`
+### Loan prefixes, `fix`, and `$`
 
-- `borrow L from e` requires `L` to be a loan mode. It evaluates `e` without
-  consuming, passes the expected mode to a slot selection if `e` is one, and
-  emits a leaf borrower of `e` with mode `L`. If `e` was an unreferenced
-  temporary loan, it is discarded after the new borrower is attached so the new
-  borrower is spliced onto the temporary's lender.
+- `&e`, `&*e`, and `&$e` require loan modes `borrows`, `borrows+mutates`, and
+  `borrows+shares`, respectively. Each evaluates `e` without consuming, passes
+  the expected mode to a slot selection if `e` is one, and emits a leaf
+  borrower of `e` with that mode. If `e` was an unreferenced temporary loan,
+  it is discarded after the new borrower is attached so the new borrower is
+  spliced onto the temporary's lender.
 - `fix e` requires expected mode `shares`. It evaluates `e` with consumption,
   requires exact mode `mutates` with no lender, and emits `fix`. The target
   rule requires a leaf persistent mutates binding.
-- `share e` requires expected mode `shares`. It evaluates `e` with consumption,
+- `$e` requires expected mode `shares`. It evaluates `e` with consumption,
   requires exact mode `borrows+shares`, and emits `share`. The target rule
   requires a leaf borrows+shares loan.
 
 The compiler does not expose a source `demote` operation. Read-only access to a
-mutable context is written as an explicit `borrow borrows from e`.
+mutable context is written as an explicit `&e`.
 
 There is no source `clone` operation. A program that needs copying defines an
 ordinary method such as `clone`; a higher-level language can give that method
@@ -620,7 +624,7 @@ Lemma 2.
 - Slot selection emits a temporary borrow when the receiver is persistent, a
   `DerefOp` with the selected mode, and temporary-loan cleanup. The resulting
   binding is the selected borrower; its path hint is the single selected slot.
-- `borrow`, `fix`, `share`, and `swap` each lower to the corresponding
+- The loan prefixes, `fix`, `$`, and `swap` each lower to the corresponding
   target operation after evaluating their operands in the required order. The
   target operation's preconditions are the exact preconditions stated in the
   lowering rule, so execution cannot fail partway through the composition.
@@ -773,7 +777,7 @@ incomplete and has explicit static restrictions:
   deferred to later levels. Returns are persistent-only, and call-local loans
   cannot escape a method return. `demote` exists in the continuation calculus
   but is not a source form; source read-only reborrowing is written explicitly
-  as `borrow borrows from ...`.
+  as `&...`.
 
 These restrictions are intentional proof boundaries, not hidden assumptions.
 A rejected program may have a valid higher-level meaning, but it cannot be

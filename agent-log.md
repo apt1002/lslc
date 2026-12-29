@@ -892,3 +892,23 @@
   method-signature lenders and call-level overlap checks.
 - Validation: `python3 -m py_compile src/lslc/*.py` and
   `python3 -m pytest -q` (79 tests) pass.
+
+## 2026-12-29
+
+### Prefix mode abbreviations in the lambda calculus
+
+- Replaced explicit long-form lambda-calculus mode annotations with the heap
+  notation: `*x` for `mutates`, `$x` for `shares`, `&x` for `borrows`, `&*x`
+  for `borrows+mutates`, and `&$x` for `borrows+shares`.
+- Applied the prefixes consistently to object capture slots, method receivers
+  and parameters, local `let` binders, and method return marks (`fn *M` or
+  `fn $M`). Explicit non-signature loans retain `from lender`, for example
+  `&view from field`.
+- Replaced `borrow borrows from e`, `borrow borrows+mutates from e`, and
+  `borrow borrows+shares from e` expressions with `&e`, `&*e`, and `&$e`, and
+  replaced `share e` with `$e`. Continuation-calculus syntax remains
+  unchanged.
+- The change is purely syntactic: the parser still produces the same `Mode`,
+  `Borrow`, and `Share` AST forms, so the source checker and compiler are
+  unchanged. Updated parser and source-checker tests and both lambda-level
+  design documents.

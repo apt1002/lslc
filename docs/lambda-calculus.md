@@ -13,7 +13,9 @@ a higher level, as a `Clone` trait would be.
 Subroutines are primitive in the lambda calculus. A source program is checked
 for mode correctness and then compiled to the continuation calculus. The five
 source modes have the same names and meanings as the continuation modes, which
-in turn map to the five pointer modes of the heap model.
+in turn map to the five pointer modes of the heap model. In source syntax the
+modes are abbreviated to prefix markers on binders, as described below; the
+continuation calculus retains its explicit mode names.
 
 The first version is deliberately small. It defines a call-by-value,
 explicitly annotated core with object declarations, object construction,
@@ -30,7 +32,7 @@ continuation.
 
 1. **No mode or lender inference.** Every source binding, capture slot, method
    receiver, method parameter, and invocation-frame slot states its mode. A
-   loan mode also states its lender, except that a method signature always
+   loan binder also states its lender, except that a method signature always
    borrows from the invocation frame's return continuation and omits the
    `from` clause.
 2. **Objects unify data and code.** An object declaration `object C (...)` has
@@ -63,29 +65,30 @@ continuation.
 
 ### Modes and binders
 
-A mode annotation is one of
+The five modes are written as prefix markers on binders:
 
-    mutates
-    shares
-    borrows from x
-    borrows+mutates from x
-    borrows+shares from x
+    *x      mutates
+    $x      shares
+    &x      borrows
+    &*x     borrows+mutates
+    &$x     borrows+shares
 
 The first two modes are persistent and have no lender. The final three are
-loans whose lender is the binding `x`. A binder is written `x : μ`. In a
-method signature, a loan mode must omit the `from x` clause and always borrows
-from the invocation frame's compiler-generated return-continuation slot,
-called `ret` in this document. Thus `borrows`, `borrows+mutates`, and
-`borrows+shares` in a method signature have that single implicit lender. A
-method signature cannot name a different lender, such as `self` or another
-parameter. Elsewhere a loan mode must name its lender explicitly.
+loans. When a binder's lender is explicit, it is written after the binder:
+`&x from lender`, `&*x from lender`, or `&$x from lender`. In a method
+signature, each loan binder must omit the `from lender` clause and instead
+borrows from the invocation frame's compiler-generated return-continuation
+slot, called `ret` in this document. Thus `&x`, `&*x`, and `&$x` in a method
+signature have that single implicit lender. A method signature cannot name a
+different lender, such as `self` or another parameter. Elsewhere a loan binder
+must name its lender explicitly.
 
 In an object's capture list, a loan's lender must be an earlier capture slot in
-the same list. In a method signature, the implicit invocation-frame order is
-`ret : mutates`, then `self`, then the declared parameters, and every loan slot
-borrows directly from `ret`. Here `ret` is explanatory notation for the
-return-continuation slot, not a reserved source identifier; a local binding
-may still be named `ret`.
+the same list, as in `object C (*field; &view from field)`. In a method
+signature, the implicit invocation-frame order is `ret`, then `self`, then the
+declared parameters, and every loan slot borrows directly from `ret`. Here
+`ret` is explanatory notation for the return-continuation slot, not a reserved
+source identifier; a local binding may still be named `ret`.
 
 A local binding's lender may be any earlier binding in scope.
 
@@ -98,7 +101,7 @@ loan in the context; a persistent binding contributes a persistent edge.
 An object declaration has the form
 
     object C ( capture-decl; ... ) {
-        fn M ( self : mode , parameter-decl, ... ) : mode { term }
+        fn return-prefix M ( self-binder, parameter-decl, ... ) { term }
         ...
     }
 
@@ -106,10 +109,10 @@ Here `C` is an object name, `M` is a method name, and each `capture-decl` and
 `parameter-decl` is a binder. The receiver `self` and ordinary parameters are
 separated by commas. For example, a schematic declaration is
 
-    object C ( field : mutates; view : borrows from field ) {
-        fn method(self : borrows,
-                  x : mutates,
-                  y : borrows from x) : mutates { ... }
+    object C ( *field; &view from field ) {
+        fn *method(&self,
+                   *x,
+                   &y) { ... }
     }
 
 The capture slots declare the shape of every `C` node. Their modes and lender
@@ -118,12 +121,13 @@ use the object name `C` as a data tag, while methods use the capture slots
 through `self`.
 
 Each method declaration has an explicit receiver `self`, explicit parameters,
-and a return declaration: a persistent mode, either `mutates` or `shares`.
-Loans acquired during a call are discharged before the call returns, so a loan
-cannot be a result. The return mode is the mode of the value placed in the
-return continuation's `retval` slot. A method body does not have a separate
-capture list: its free data must come from `self`, its parameters, or local
-bindings, and the captures of `self` are accessed as `self.name`.
+and a persistent return marker on its name: `fn *M` returns a `mutates` value
+and `fn $M` returns a `shares` value. Loans acquired during a call are
+discharged before the call returns, so a loan cannot be a result. The return
+mode is the mode of the value placed in the return continuation's `retval`
+slot. A method body does not have a separate capture list: its free data must
+come from `self`, its parameters, or local bindings, and the captures of
+`self` are accessed as `self.name`.
 
 The compiler assigns a distinct **method symbol** to every distinct
 `(M, signature)` pair, where `M` is a source method name and the signature is
@@ -171,12 +175,10 @@ The initial concrete grammar is
                  method-decl*
              }
 
-    method-decl ::= fn M ( self : mode ,
-                           parameter-decl , ... ) : return-decl { term }
+    method-decl ::= fn return-prefix M ( self-binder ,
+                                       parameter-decl , ... ) { term }
 
-    return-decl ::= mode
-
-    term ::= let x : mode = expr ; term
+    term ::= let binder = expr ; term
            | drop expr ; term
            | return expr
            | match expr as x { arm; ... }
@@ -190,15 +192,18 @@ The initial concrete grammar is
            | expr . M ( expr , ... , expr )
            | expr . s
            | fix expr
-           | share expr
-           | borrow mode from expr
+           | $expr
+           | &expr | &*expr | &$expr
            | swap expr at s with expr
 
 In the grammar, `C` ranges over object names, `M` over method names, `s` over
-capture-slot names, and `x` over binders. A `capture-decl` or
-`parameter-decl` is a binder. A `return-decl` is a persistent mode. Capture
-declarations are separated by semicolons and method parameters by commas. A
-method call is receiver-first:
+capture-slot names, and `x` over source names. A `capture-decl`,
+`parameter-decl`, or `self-binder` is a binder. A `binder` has one of the five
+prefix forms above; a loan binder outside a method signature also includes its
+`from lender` clause. A method signature's receiver and parameter binders omit
+`from lender`, while its `return-prefix` is `*` or `$`. Capture declarations
+are separated by semicolons and method parameters by commas. A method call is
+receiver-first:
 `receiver.M(arg₁, ..., argₙ)`. A slot selection `object.s` borrows from the
 receiver as required by the heap rules and dereferences its capture slot `s`.
 Thus inside a method body a capture is accessed as `self.name`, and inside a
@@ -209,7 +214,7 @@ The source has no separate `copy` form. A use of an affine binding moves it
 and removes every source alias. A use of a `borrows` or `borrows+shares` loan
 in a position that consumes its value is lowered to a `copy` and returns the
 fresh co-borrower; the original source binding remains in scope. Thus explicit
-`share q` acts on a copy of a copyable loan `q`, leaving `q` available.
+`$q` acts on a copy of a copyable loan `q`, leaving `q` available.
 `drop expr; term` is a term, not a value-producing expression. It
 evaluates `expr`, discards the resulting loan if it is a loan, or drops the
 resulting persistent binding if it is persistent. A persistent result must be
@@ -240,9 +245,9 @@ The expression forms have the following intended roles:
   throughout `term`, and otherwise execution gets stuck. It
   supplies symbol knowledge for capture access, `swap`, and method calls when
   construction or case dispatch has not done so.
-- `drop`, `fix`, and `share` expose the corresponding heap ownership changes;
+- `drop`, `fix`, and `$` expose the corresponding heap ownership changes;
   `drop` is a sequencing term rather than a value-producing expression.
-- `borrow` introduces an explicit loan of the selected mode.
+- `&`, `&*`, and `&$` introduce explicit loans of the corresponding modes.
 - `swap e at s with e′` replaces a persistent capture slot of the object
   selected by `e` with the persistent value supplied by `e′`, and returns the
   displaced value. The receiver must be a leaf `borrows+mutates` binding and
@@ -257,8 +262,9 @@ declared return mode, but no symbol annotation: the swap into
 caller that needs the result's symbol must therefore use `guess` or `match`
 before capture access, `swap`, or a further method call.
 
-`drop`, `fix`, `share`, `borrow`, and `swap` are primitive operations in this
-core. `drop` could later move into a library built from lower-level operations.
+`drop`, `fix`, `$`, the loan prefixes, and `swap` are primitive operations in
+this core. `drop` could later move into a library built from lower-level
+operations.
 There is no built-in `clone` operation: a program may define an ordinary method
 named `clone`, and a higher-level language may enforce a uniform `Clone` trait
 above this calculus. The intended way to invoke such a trait method when the
@@ -298,7 +304,7 @@ initialises `retval` with a fresh nullary `%Unset` placeholder, changed with
 placeholder. Each call-site continuation receives its own symbol,
 consistent with its shape and resumption code, so a method's return jump can
 select the compiled continuation case. This is what makes a method-signature
-slot such as `self : borrows+mutates` well formed: its lender is `ret`, and
+parameter such as `&*self` well formed: its lender is `ret`, and
 the supporting persistent path starts at `ret` and continues inside the
 return continuation to the receiver's persistent tree.
 
@@ -367,7 +373,7 @@ checked with `x` known to have symbol `C`; failure gets stuck.
 ### Slot swaps
 
 Source-level mutation is performed only through a `borrows+mutates` loan. A
-`mutates` binding can be lent in that mode with the explicit `borrow` form,
+`mutates` binding can be lent in that mode with the explicit `&*` form,
 while a `shares` binding cannot; there is no implicit mode upgrade. The
 expression `swap e₀ at s with e₁` is evaluated as follows.
 
@@ -393,10 +399,10 @@ pointer operations and does not depend on the size of the containing object.
 
 ### Calls and returns
 
-At a call of method `M` with signature `(self : μ_s, p₁ : μ₁, ...,
-pₙ : μₙ) : ρ`, let `m` be the method symbol for that `(M, signature)` pair.
-The compiler gives the
-call-frame shape the symbol `m` and produces the equivalent shape
+At a call of method `M` with receiver mode `μ_s`, parameter modes `μ₁`, ...,
+`μₙ`, and return mode `ρ`, let `m` be the method symbol for that
+`(M, signature)` pair. The compiler gives the call-frame shape the symbol `m`
+and produces the equivalent shape
 
     shape m {
         ret  : mutates;
@@ -410,7 +416,8 @@ where `ret` points persistently to the compiler-generated return
 continuation. The slots after `ret` are the method parameters, including
 `self`. Every loan slot borrows directly from `ret`; none borrows from
 `self`, another parameter, or a slot inside a parameter's tree. Across a
-method signature, a loan slot is written without a `from` clause, and a loan
+method signature, a loan binder is written without a `from` clause and borrows
+from `ret`; the compiler records that lender in the invocation shape. A loan
 slot whose mode is `borrows+mutates` is affine.
 
 Before the pivot, the source-level call must supply a receiver and arguments
@@ -535,7 +542,7 @@ The source-mode checker must establish all of the following:
    persistent and discharges all call-local loans before the return jump.
 3. Affine bindings are consumed at most once. Copying is permitted only for
    `borrows` and `borrows+shares`, through implicit use-copy or explicit
-   `share` where required.
+   `$` where required.
 4. Object construction moves a disjoint union of whole capture trees. A
    method call requires a known receiver symbol and constructs exactly the
    corresponding method-symbol frame with a persistent `ret` slot, `self`,
