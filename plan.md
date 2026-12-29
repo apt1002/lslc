@@ -78,6 +78,10 @@ Repository layout:
   mode as `receiver.*M(...)` or `receiver.$M(...)`, checked against the
   selected method declaration; see `docs/lambda-calculus.md`,
   `docs/compiler.md`, and `agent-log.md`.
+- [done] Require explicit borrowing for lambda-calculus method-call operands,
+  with exact slot modes and parenthesized loan receivers such as
+  `(&*x).*M(...)`; see `docs/lambda-calculus.md`, `docs/compiler.md`, and
+  `agent-log.md`.
 - [todo] Design a richer static type checker for method resolution, match
   exhaustiveness, inferred symbol facts, and deep cloneability; see
   `docs/lambda-calculus.md`.

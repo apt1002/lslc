@@ -378,6 +378,10 @@ class Parser:
         return expr
 
     def parse_primary(self) -> Expr:
+        if self.accept_text("("):
+            expr = self.parse_expr()
+            self.expect_text(")")
+            return expr
         if self.current.kind == "word":
             if (
                 self.current.text in _RESERVED

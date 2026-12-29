@@ -1024,11 +1024,12 @@ class SourceChecker:
                     f"{len(info.decl.params)} arguments, found {len(expr.args)}"
                 )
             self_slot = info.frame_shape.slot_map["self"]
-            if not self._can_supply(value, self_slot.mode.kind):
+            receiver_kind = value.live.binding.mode.kind
+            if receiver_kind is not self_slot.mode.kind:
                 raise self.fail(
-                    f"{description}: receiver mode "
-                    f"{value.live.binding.mode.kind.value} cannot supply "
-                    f"self slot mode {self_slot.mode.kind.value}"
+                    f"{description}: receiver mode {receiver_kind.value} "
+                    f"must exactly match self slot mode "
+                    f"{self_slot.mode.kind.value}"
                 )
             operands: tuple[Value, ...] = (value,)
 
@@ -1047,17 +1048,14 @@ class SourceChecker:
                         description,
                     )
                 slot = info.frame_shape.slots[index + 2]
-                expected_arg = Expected(
-                    kind=slot.mode.kind,
-                    allow_auto_borrow=slot.mode.is_loan,
-                )
 
                 def after_arg(arg_value: Value, after_state: State) -> Command:
-                    if not self._can_supply(arg_value, slot.mode.kind):
+                    arg_kind = arg_value.live.binding.mode.kind
+                    if arg_kind is not slot.mode.kind:
                         raise self.fail(
                             f"{description}: argument {index} mode "
-                            f"{arg_value.live.binding.mode.kind.value} cannot "
-                            f"supply slot mode {slot.mode.kind.value}"
+                            f"{arg_kind.value} must exactly match slot mode "
+                            f"{slot.mode.kind.value}"
                         )
                     return eval_args(
                         index + 1,
@@ -1068,7 +1066,7 @@ class SourceChecker:
                 return self._eval_expr(
                     expr.args[index],
                     current,
-                    expected_arg,
+                    Expected(),
                     consume=False,
                     finish=after_arg,
                     description=f"{description} argument {index}",
@@ -1083,16 +1081,6 @@ class SourceChecker:
             consume=False,
             finish=after_receiver,
             description=f"{description} receiver",
-        )
-
-    def _can_supply(self, value: Value, target_kind: ModeKind) -> bool:
-        actual = value.live.binding.mode.kind
-        if actual is target_kind:
-            return True
-        return (
-            target_kind.is_loan
-            and actual.is_persistent
-            and borrow_allows(actual, target_kind)
         )
 
     def _finish_call(
@@ -1122,11 +1110,11 @@ class SourceChecker:
 
         for index, slot in enumerate(frame_slots[1:]):
             value = operands_list[index]
-            if not self._can_supply(value, slot.mode.kind):
+            operand_kind = value.live.binding.mode.kind
+            if operand_kind is not slot.mode.kind:
                 raise self.fail(
-                    f"{description}: operand mode "
-                    f"{value.live.binding.mode.kind.value} cannot supply "
-                    f"frame slot {slot.name!r} of mode "
+                    f"{description}: operand mode {operand_kind.value} must "
+                    f"exactly match frame slot {slot.name!r} of mode "
                     f"{slot.mode.kind.value}"
                 )
 

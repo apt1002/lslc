@@ -44,6 +44,9 @@ continuation.
 4. **Loans are always explicit.** A loan capture is supported by another
    capture in the same object, and every loan in a method signature is
    supported directly by the invocation frame's return-continuation slot.
+   Method-call operands are not auto-borrowed: each must already have the
+   exact mode declared for the receiver or corresponding parameter, and a
+   borrowed receiver is parenthesized as in `(&*x).*M(...)`.
 5. **Calls retain identities without copying.** A method call constructs a
    persistent invocation frame whose symbol is the method symbol for the
    selected source method and signature. The frame has a persistent
@@ -196,6 +199,7 @@ The initial concrete grammar is
            | $expr
            | &expr | &*expr | &$expr
            | swap expr at s with expr
+           | ( expr )
 
 In the grammar, `C` ranges over object names, `M` over method names, `s` over
 capture-slot names, and `x` over source names. A `capture-decl`,
@@ -212,6 +216,15 @@ borrows from the receiver as required by the heap rules and dereferences its
 capture slot `s`. Thus inside a method body a capture is accessed as
 `self.name`, and inside a `match` arm the selected object's captures are
 accessed as `x.name`, where `x` is the arm's fresh discriminant binder.
+
+Every method-call operand must already have the exact mode declared for the
+receiver or the corresponding parameter; no implicit borrow is inserted. A
+persistent value passed to a loan parameter is therefore wrapped in an explicit
+loan form, as in `b.*M(&x)`. Because a prefix loan form extends over a following
+postfix expression, a borrowed receiver is parenthesized: `(&*x).*M()` borrows
+`x` before making the call, rather than borrowing the call's result. The
+grouping form `( expr )` otherwise has no effect on mode, identity, or heap
+state.
 
 The source has no separate `copy` form. A use of an affine binding moves it
 and removes every source alias. A use of a `borrows` or `borrows+shares` loan
@@ -233,11 +246,12 @@ The expression forms have the following intended roles:
 - An object construction `C(expr, ...)` allocates a fresh node with known
   symbol `C` and moves the selected capture trees into its slots.
 - A method call `expr.*M(expr, ...)` or `expr.$M(expr, ...)` states its
-  persistent return mode. It must match the selected method declaration, uses
-  the receiver's known object symbol to select the method symbol, evaluates
-  the receiver and arguments, constructs a method frame with that symbol,
-  pivots into it, and dispatches to the selected object's method
-  implementation.
+  persistent return mode. It must match the selected method declaration, and
+  every operand must have exactly the mode declared for the receiver or its
+  corresponding parameter. It uses the receiver's known object symbol to
+  select the method symbol, evaluates the receiver and arguments, constructs a
+  method frame with that symbol, pivots into it, and dispatches to the selected
+  object's method implementation.
 - A slot selection `expr.name` borrows from the receiver object and dereferences
   its capture slot `name`, subject to the heap dereference and lending rules.
 - `match expr as x` preserves the scrutinee's identity and mode in `x`,
@@ -354,16 +368,18 @@ trees move into the fresh object node as one composite step.
 
 For a method call `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler
 selects the method symbol from the receiver's known object symbol and verifies
-that the call's return prefix matches the selected declaration. Evaluation
-then proceeds receiver `e₀` first, followed by the arguments `e₁, ..., eₙ`
-from left to right, preserving the bindings needed for the call. Generated
-intermediate continuations retain the receiver and every already evaluated
-argument with their exact modes and lending relations. A later argument that
-conflicts with one of those retained values is rejected while that
-intermediate continuation is checked. Only after all operands have succeeded
-does the compiler build the return continuation and persistent method frame,
-pivot into the frame, and dispatch with a jump. No temporary binding is
-silently duplicated or copied for dispatch.
+that the call's return prefix matches the selected declaration. Evaluation then
+proceeds receiver `e₀` first, followed by the arguments `e₁, ..., eₙ` from left
+to right, preserving the bindings needed for the call. The receiver must have
+exactly the declared `self` mode, and each argument must have exactly its
+declared parameter mode; no automatic loan is inserted. Generated intermediate
+continuations retain the receiver and every already evaluated argument with
+their exact modes and lending relations. A later argument that conflicts with
+one of those retained values is rejected while that intermediate continuation
+is checked. Only after all operands have succeeded does the compiler build the
+return continuation and persistent method frame, pivot into the frame, and
+dispatch with a jump. No temporary binding is silently duplicated or copied for
+dispatch.
 
 For `match e as x`, evaluate `e` once and bind `x` to the resulting object
 without changing its mode or identity. Inspect the object symbol and enter
@@ -417,15 +433,18 @@ compiler records that lender in the invocation shape. A loan slot whose mode
 is `borrows+mutates` is affine.
 
 Before the pivot, the source-level call must supply a receiver and arguments
-compatible with those slot modes. Persistent slots are moved or shared into
-the frame. A loan slot is supplied by a binding whose target is to become the
-target of the frame loan; the binding's supporting persistent tree is captured
-in the return continuation. In particular, a receiver borrowed as `self`
-remains the same node whose supporting persistent tree is captured by the
-return continuation; it is not copied. Call setup rebuilds each frame loan by
-borrowing `ret` and dereferencing the corresponding captured support slot.
-Because `ret` can be borrowed mutably only once, a call cannot construct more
-than one loan slot when any one of them is `borrows+mutates`.
+with exactly the modes recorded for `self` and the parameters. Persistent slots
+therefore receive persistent bindings directly. A loan slot receives an
+existing loan binding or an explicit `&`, `&*`, or `&$` expression, as in
+`b.*M(&x)` or `(&*x).*M()`; no call operand is automatically borrowed. The
+operand's target becomes the target of the frame loan, and its supporting
+persistent tree is captured in the return continuation. In particular, a
+receiver borrowed as `self` remains the same node whose supporting persistent
+tree is captured by the return continuation; it is not copied. Call setup
+rebuilds each frame loan by borrowing `ret` and dereferencing the corresponding
+captured support slot. Because `ret` can be borrowed mutably only once, a call
+cannot construct more than one loan slot when any one of them is
+`borrows+mutates`.
 
 The compiler pivots explicitly into the invocation frame and drops the unused
 reverse binding. Its slots become the new bindings `ret`, `self`, and the
@@ -541,11 +560,12 @@ The source-mode checker must establish all of the following:
    `$` where required.
 4. Object construction moves a disjoint union of whole capture trees. A
    method call requires a known receiver symbol, a return prefix matching the
-   selected declaration, and constructs exactly the corresponding method-symbol
-   frame with a persistent `ret` slot, `self`, and the parameters, together
-   with a return continuation whose persistent `retval` slot of the return
-   mode holds an `%Unset` placeholder; a `match` binds its discriminant
-   without cloning or moving captures. A swap requires
+   selected declaration, and operands with exactly the modes of their
+   invocation-frame slots, with no implicit borrowing. It constructs exactly
+   the corresponding method-symbol frame with a persistent `ret` slot, `self`,
+   and the parameters, together with a return continuation whose persistent
+   `retval` slot of the return mode holds an `%Unset` placeholder; a `match`
+   binds its discriminant without cloning or moving captures. A swap requires
    a leaf `borrows+mutates` receiver with a known object symbol, a persistent
    leaf slot of that object's capture shape, and a leaf replacement of the
    slot's mode; it consumes the replacement, returns the displaced value, and
@@ -588,9 +608,10 @@ shape check.
   method symbols, and how should it represent method availability and match
   exhaustiveness?
 - Now that method-signature loans all borrow from `ret` and each call states
-  its return mode explicitly, how should indirect dispatch select the method
-  symbol and establish the call-site argument modes when the receiver's symbol
-  is not statically known?
+  its return mode and exact operand modes explicitly, what is the smallest
+  continuation-level dispatch protocol that selects a method implementation
+  from the receiver's run-time symbol without requiring that symbol
+  statically at the source call?
 - Which symbol facts should a future type checker infer, so that explicit
   `guess` operations can be eliminated or reduced?
 - How should ground values, arithmetic, and payload types be introduced

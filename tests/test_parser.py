@@ -247,6 +247,26 @@ def test_parse_method_call_return_prefixes() -> None:
     assert second_call.return_kind is ModeKind.SHARES
 
 
+def test_parse_parenthesized_borrowed_receiver() -> None:
+    program = parse(
+        """
+        let *x = Nil();
+        let *y = (&*x).*M();
+        y
+        """
+    )
+    first = program.term
+    assert isinstance(first, Let)
+    second = first.body
+    assert isinstance(second, Let)
+    call = second.expr
+    assert isinstance(call, MethodCall)
+    assert isinstance(call.receiver, Borrow)
+    assert call.receiver.kind is ModeKind.BORROWS_MUTATES
+    assert isinstance(call.receiver.lender, Var)
+    assert call.return_kind is ModeKind.MUTATES
+
+
 @pytest.mark.parametrize(
     ("source", "fragment"),
     [
@@ -269,6 +289,7 @@ def test_parse_method_call_return_prefixes() -> None:
         ("object C () { } *x", "expected an expression"),
         ("let x : mutates = Nil(); x", "expected a mode prefix"),
         ("let *x = @; x", "unexpected character"),
+        ("let *x = (Nil(); x", "expected '\\)'"),
         ("let *x Nil(); x", "expected '='"),
         ("match x as y { C return Nil() }", "expected '->'"),
         ("guess x C; x", "expected 'is'"),

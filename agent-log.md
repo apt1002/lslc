@@ -945,3 +945,23 @@
 - Updated all source examples, tests, and the lambda-calculus and compiler
   specifications. The remaining indirect-dispatch gap is the call-site
   argument modes, since the return mode is now explicit at the call.
+
+### Explicit borrowing at method calls
+
+- Added parenthesized expressions to the lambda-calculus parser so a loan
+  expression can be the receiver of a postfix method call, as in
+  `(&*x).*M(...)`.
+- Changed method-call checking from "can supply" (exact mode or an automatic
+  persistent-to-loan borrow) to an exact match against every invocation-frame
+  slot. Persistent operands are no longer auto-borrowed into loan slots;
+  callers write `&x`, `&*x`, or `&$x` explicitly.
+- Updated source tests to use explicit loans and added rejection tests for
+  implicit borrowing of a receiver and argument. Automatic borrowing remains
+  internal to temporary receiver loans in slot selection and `swap`.
+- This removes receiver-declaration-directed mode inference from call
+  operands: the return mode and ordered operand modes together determine the
+  call-site signature without consulting the receiver symbol. Only the
+  receiver-symbol lookup remains as a barrier to indirect dispatch.
+- Updated `docs/lambda-calculus.md`, `docs/compiler.md`, and `plan.md`.
+- Validation: `python3 -m py_compile src/lslc/*.py`, `python3 -m pytest -q`
+  (89 tests), and `git diff --check` pass.

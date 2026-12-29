@@ -156,11 +156,12 @@ The source compiler maintains the following static invariants:
 Static checking uses an `Expected` condition on a value: an optional exact
 mode, an optional exact runtime lender, a persistent-only requirement, and
 whether an automatic borrow of a persistent value is allowed. Automatic
-borrowing is used only where the target operation expects a loan mode and the
-source value is persistent. It emits an explicit target `borrow`, as for a
-temporary receiver loan, or, for an invocation-frame loan slot, builds the
-loan by borrowing `ret` and dereferencing the captured support from the return
-continuation. It never silently changes a binding's mode field.
+borrowing of a source value is restricted to temporary receiver loans inside
+slot selection and `swap`; method-call operands never use it. An explicit
+source `&`, `&*`, or `&$` expression emits the corresponding target `borrow`.
+An invocation-frame loan is likewise a target operation built by borrowing
+`ret` and dereferencing its captured support from the return continuation.
+Automatic borrowing never silently changes a binding's mode field.
 
 ## Lowering judgements
 
@@ -386,12 +387,12 @@ For `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler evalu
 `e₀` once without consuming it, requires a known object symbol `C`, and looks
 up `C`'s declaration of `M`. The call's explicit return mode must equal that
 declaration's return mode. The argument count must match that declaration, and
-the receiver value must be able to supply the frame's `self` slot mode (exact
-mode, or an allowed automatic borrow when the slot is a loan). It then
-evaluates the arguments left to right without consuming, retaining all earlier
-values. Each argument must be able to supply its frame slot mode; a loan slot
-permits an automatic borrow of a persistent value. The frame symbol `m` is
-fixed before frame construction.
+the receiver must already have exactly the mode of the frame's `self` slot.
+The compiler then evaluates the arguments left to right without consuming,
+retaining all earlier values. Each argument must already have exactly the mode
+of its frame slot; passing a loan therefore uses an explicit `&`, `&*`, or `&$`
+expression at the call site. Method-call lowering never borrows an operand
+automatically. The frame symbol `m` is fixed before frame construction.
 
 ### Constructing the return continuation and invocation frame
 
@@ -410,9 +411,10 @@ The call-frame slots are divided into two groups:
    not carry outstanding loans into the frame, since those loans could not be
    attached below the persistent slot in the new shape.
 2. **`ret`-supported loan slots.** Every loan slot borrows directly from
-   `ret`. Its operand may be persistent or an existing loan of the matching
-   mode. The operand's target is captured in the return continuation as a slot
-   of `%Callk`, and the frame loan is rebuilt by borrowing `ret` and
+   `ret`. Its operand must already be an existing loan of the matching mode,
+   either a named loan binding or a temporary produced by an explicit loan
+   expression. The operand's target is captured in the return continuation as
+   a slot of `%Callk`, and the frame loan is rebuilt by borrowing `ret` and
    dereferencing that captured slot. No operand of a `ret`-supported slot may
    also be moved into a persistent frame slot.
 
@@ -639,18 +641,19 @@ resumes with the method's return mode.
 
 **(a) Invocation frame.** Before frame construction, the compiler has checked
 that every persistent operand is an exact leaf with no descendant loans and
-that distinct persistent slots receive distinct roots. Every loan slot borrows
-directly from `ret`; for each such slot, the operand's support was captured in
-`%Callk`. The compiler rebuilds each loan by borrowing `ret` (mutably only for
-a sole mutable slot, otherwise read-only with copies), dereferencing the
-captured support slot, and discarding the temporary borrow; `apply_op` checks
-each borrow, dereference, and splice. Because no frame loan is nested, no path
-replay is needed. The captured `retval` placeholder is a valid persistent
-leaf. The final binding-set checks ensure that the frame mapping names every
-slot exactly once, and `ConstructOp` validates distinctness, lenders, and
-modes. Thus the frame node has symbol `m` and realizes shape `m`. Pivoting
-into it changes the mutator but does not change its outgoing edges; dropping
-the `%Empty` reverse binding is valid because it is a leaf.
+that distinct persistent slots receive distinct roots. Every loan operand is
+already a loan of its slot's exact mode, and every loan slot borrows directly
+from `ret`; for each such slot, the operand's support was captured in `%Callk`.
+The compiler rebuilds each loan by borrowing `ret` (mutably only for a sole
+mutable slot, otherwise read-only with copies), dereferencing the captured
+support slot, and discarding the temporary borrow; `apply_op` checks each
+borrow, dereference, and splice. Because no frame loan is nested, no path
+replay is needed. The captured `retval` placeholder is a valid persistent leaf.
+The final binding-set checks ensure that the frame mapping names every slot
+exactly once, and `ConstructOp` validates distinctness, lenders, and modes.
+Thus the frame node has symbol `m` and realizes shape `m`. Pivoting into it
+changes the mutator but does not change its outgoing edges; dropping the
+`%Empty` reverse binding is valid because it is a leaf.
 
 **(b) Jump.** The source compiler selected `m` from the object name `C` that
 the receiver's known symbol establishes. By S4 that symbol is `C` at run time.
@@ -746,9 +749,10 @@ incomplete and has explicit static restrictions:
   indirect-dispatch mechanism is intended to lift this restriction for trait
   or method calls such as `clone`, while slot selection and `swap` continue
   to require known shapes. The restriction of method-signature loans to `ret`
-  removes lender positions from method symbols; indirect dispatch still needs
-  a way to establish the call-site argument modes without the receiver symbol.
-  The return mode is already explicit in the call syntax.
+  removes lender positions from method symbols. The return mode and the exact
+  modes of the receiver and arguments are now explicit at the call site, so
+  indirect dispatch still needs only a way to dispatch on the receiver symbol
+  itself; it no longer needs to infer call-operand modes from that symbol.
 - **Method-signature loans are restricted to `ret`.** Every loan in a method
   signature must borrow directly from the return continuation; lenders such
   as `self` or another parameter are rejected. This keeps method symbols and
