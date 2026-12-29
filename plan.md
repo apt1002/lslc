@@ -5,7 +5,10 @@ Repository layout:
 - `docs/heap.md` contains the heap model, invariants, and operational rules.
 - `docs/clone-drop.md` contains the reusable recursive clone and drop library.
 - `docs/continuations.md` is for the continuation calculus.
-- `docs/lambda-calculus.md` is for the lambda calculus.
+- `docs/lambda-calculus.md` is for the lambda calculus source language.
+- `docs/compiler.md` specifies the source checker, compiler, and
+  correspondence proofs.
+- `docs/prior-work.md` records related work.
 
 ## Heap model
 - [open] Refine overlap and ownership to ranges or places inside nodes for
@@ -42,12 +45,15 @@ Repository layout:
 - [done] Add an optional `[cloneable]` return flag and propagate it through
   method symbols, return continuations, and the source checker; see
   `docs/lambda-calculus.md`.
-- [open] Settle and formally specify the mode-checking judgements for the
-  object-and-method core, including left-to-right effect sequencing and slot
-  swaps; see `docs/lambda-calculus.md`.
-- [todo] Define source execution semantics and complete the compilation of
-  generated continuations into the continuation calculus.
-- [todo] Prove compilation correspondence and mode-checker soundness.
+- [done] Specify source mode checking, generated continuation shapes and
+  symbols, CPS lowering, left-to-right effect sequencing, slot swaps, and the
+  method-call/return protocol; see `docs/compiler.md`.
+- [done] Implement the source checker and compiler, and prove compilation
+  correspondence, source-checker soundness, and allocation and cleanup safety;
+  see `docs/compiler.md`.
+- [todo] Design a richer static type checker for method resolution, match
+  exhaustiveness, inferred symbol facts, and deep cloneability; see
+  `docs/lambda-calculus.md`.
 
 ## Later
 - [todo] Explore high-level language features and their interaction with mode

@@ -764,3 +764,51 @@
   primitives and avoids adding a destructive node operation solely for
   returns; return lowering remains noted as something to revisit if a simpler
   protocol emerges.
+
+## 2026-12-29
+
+### Compiler, source checker, and correspondence proofs
+
+- Implemented the source checker/compiler pipeline: parse source objects and
+  methods, construct capture and method-frame shapes, canonicalise method
+  signatures to symbols, lower terms and expressions in CPS order, and run
+  `check_continuation_program` on the complete generated program.
+- Generated explicit control shapes and symbols: `%Empty`, `%Unset`, `%Mk`
+  method frames, `%Return%Mk` return frames, fresh `%Match` frames, and fresh
+  `%Call` return continuations with a persistent `retval` slot. Each emitted
+  source operation is checked with `apply_op` against the exact current Δ
+  before it is appended to a command.
+- Made source checking preserve S1–S4: target binding validity, environment
+  correspondence (including copyable loan copies and affine alias removal),
+  path-hint soundness, and known-symbol soundness. Path hints are updated on
+  dereference, copy, splice, pivot, match resumption, and call resumption.
+- Chose a conservative call protocol. Persistent call trees are moved as
+  disjoint unions of whole trees; frame-supported loans must be represented
+  in the signature; return-supported loans are rebuilt from `ret` only along
+  recorded path hints. Mutable return-supported roots must be unique, allow
+  no replayed descendants beyond the claimed slots, and are consumed and
+  reconstructed rather than retained as caller bindings.
+- Documented the compiler and its proofs in `docs/compiler.md`, including
+  lowering judgements, a compiler implementation map, Lemmas 1–5, Theorems 1
+  and 2, the shared-cloneability corollary, and explicit conservative
+  restrictions and non-progress cases.
+- Hardened the source checker and added broad continuation/source regression
+  tests, including method-symbol separation by signature, loan/drop leaf
+  errors, cloneability through method returns, and call/return replay cases.
+  The earlier hardening commit recorded the checker's conflict check in
+  `_recover_symbols`; that conflicting-symbol branch appears defensive for
+  source programs accepted today, because recovery only restores annotations
+  from prior immutable symbols. No artificial internal test was added for it.
+- Simplified the consuming copyable-loan branch to emit `copy` for any
+  consuming use of a `borrows` or `borrows+shares` binding, preserving the
+  original source binding in `ρ`; affine uses still move and remove all
+  aliases. Added source regression coverage for the surrounding behavior.
+- Corrected `docs/continuations.md` cloneability propagation so a cloneable
+  slot also flags a dereference result (by I2), and updated
+  `docs/lambda-calculus.md` to distinguish persistent drops from loan
+  discards, require a leaf persistent drop after outstanding loans are
+  discarded, and point its compilation proof obligations at
+  `docs/compiler.md`.
+- Validation at the end of this work: `python3 -m py_compile src/lslc/*.py`
+  and `python3 -m pytest -q` (81 tests) pass; documentation lines are wrapped
+  where changed.

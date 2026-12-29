@@ -1,10 +1,10 @@
 # Lightly-Soiled Lambda Calculus
 
-Status: initial design draft. This document begins the highest level of LSLC.
-The overall goals are in [`../README.md`](../README.md), the heap model is in
-[`heap.md`](heap.md), recursive clone and drop are in
-[`clone-drop.md`](clone-drop.md), and the compilation target is
-[`continuations.md`](continuations.md).
+Status: design draft. The source checker, compiler, and correspondence proofs
+are in [`compiler.md`](compiler.md). The overall goals are in
+[`../README.md`](../README.md), the heap model is in [`heap.md`](heap.md),
+recursive clone and drop are in [`clone-drop.md`](clone-drop.md), and the
+compilation target is [`continuations.md`](continuations.md).
 
 ## Role
 
@@ -147,10 +147,10 @@ frame. Without a type checker, the receiver must carry a known object symbol,
 established by construction, case dispatch, or an explicit `guess` (and
 preserved by operations that copy a known value); this determines the
 applicable declaration and signature. If `m` is the selected method symbol
-for a declaration of `M`, compilation generates the dispatch case
-`case m.self is C` for object `C`. If the selected object does not declare
-that signature, the jump has no matching case and execution is stuck until a
-future type checker rules out that situation.
+for object `C`'s declaration of `M`, compilation generates the dispatch case
+`case m.self is C`. The compiler rejects a call whose receiver symbol does
+not declare `M`, so every accepted method call has a matching case; a missing
+case at a jump can arise only from a non-exhaustive `match`.
 
 All object and method declarations are top-level and mutually visible.
 Recursion and mutual recursion therefore need no separate recursive binder:
@@ -173,13 +173,14 @@ The initial concrete grammar is
                  method-decl*
              }
 
-    method-decl ::= fn M ( self : mode ,
+    method-decl ::= fn M ( self : mode [cloneable] ,
                            parameter-decl , ... ) : return-decl { term }
 
     return-decl ::= mode
                   | mode [cloneable]
 
     term ::= let x : mode = expr ; term
+           | drop expr ; term
            | return expr
            | match expr as x { arm; ... }
            | guess x is C ; term
@@ -192,27 +193,41 @@ The initial concrete grammar is
            | expr . M ( expr , ... , expr )
            | expr . s
            | clone expr
-           | drop expr
            | fix expr
            | share expr
-           | borrow mode expr
+           | borrow mode from expr
            | swap expr at s with expr
 
 In the grammar, `C` ranges over object names, `M` over method names, `s` over
 capture-slot names, and `x` over binders. A `capture-decl` or
-`parameter-decl` is a binder with an optional trailing `[cloneable]` marker,
-and a `return-decl` is a persistent mode with the same optional marker, as
-described under object and method shapes. A method call is receiver-first:
+`parameter-decl` is a binder with an optional trailing `[cloneable]` marker;
+`self` also accepts the optional marker. A `return-decl` is a persistent mode
+with the same optional marker, as described under object and method shapes.
+Capture declarations are separated by semicolons and method parameters by
+commas. A method call is receiver-first:
 `receiver.M(arg₁, ..., argₙ)`. A slot selection `object.s` borrows from the
 receiver as required by the heap rules and dereferences its capture slot `s`.
 Thus inside a method body a capture is accessed as `self.name`, and inside a
 `match` arm the selected object's captures are accessed as `x.name`, where `x`
 is the arm's fresh discriminant binder.
 
+The source has no separate `copy` form. A use of an affine binding moves it
+and removes every source alias. A use of a `borrows` or `borrows+shares` loan
+in a position that consumes its value is lowered to a `copy` and returns the
+fresh co-borrower; the original source binding remains in scope. Thus explicit
+`share q` or `clone q` acts on a copy of a copyable loan `q`, leaving `q`
+available. `drop expr; term` is a term, not a value-producing expression. It
+evaluates `expr`, discards the resulting loan if it is a loan, or drops the
+resulting persistent binding if it is persistent. A persistent result must be
+a leaf of the current lending forest, so an outstanding local loan below it
+must be discarded first; a `shares` drop otherwise follows the recursive
+heap-library rule. Both a top-level final `expr` and a top-level `return expr`
+must produce a persistent value.
+
 The expression forms have the following intended roles:
 
-- A variable denotes the current binding of that name, or a use that moves an
-  affine binding.
+- A variable denotes the current binding of that name. A consuming use moves
+  an affine binding or copies a `borrows`/`borrows+shares` loan.
 - An object construction `C(expr, ...)` allocates a fresh node with known
   symbol `C` and moves the selected capture trees into its slots.
 - A method call `expr.M(expr, ...)` uses the receiver's known object symbol to
@@ -232,7 +247,8 @@ The expression forms have the following intended roles:
   supplies symbol knowledge for capture access, `swap`, and method calls when
   construction or case dispatch has not done so.
 - `clone` produces a fresh mutable copy when its source mode permits cloning.
-- `drop`, `fix`, and `share` expose the corresponding heap ownership changes.
+- `drop`, `fix`, and `share` expose the corresponding heap ownership changes;
+  `drop` is a sequencing term rather than a value-producing expression.
 - `borrow` introduces an explicit loan of the selected mode.
 - `swap e at s with e′` replaces a persistent capture slot of the object
   selected by `e` with the persistent value supplied by `e′`, and returns the
@@ -242,18 +258,24 @@ The expression forms have the following intended roles:
 - `return` sends a persistent result to the current return continuation after
   all call-local loans have been discharged.
 
+The call result is the call-site continuation's `retval` binding. It has the
+declared return mode and cloneability, but no symbol annotation: the swap into
+`retval` does not preserve the returned node's symbol as static metadata. A
+caller that needs the result's symbol must therefore use `guess` or `match`
+before capture access, `swap`, or a further method call.
+
 `clone`, `drop`, `fix`, `share`, `borrow`, and `swap` are primitive operations
 in this core. `clone` and `drop` could later move into a library built from
 lower-level operations; no other move to a library is currently proposed.
 
 There is no standalone lambda expression in this core. A function value is
-represented by an object with captures and an invocation method. The exact
-typing and mode-checking judgements for these forms are the next part of the
-design. In particular, every form must make clear whether its operands are
-moved, copied, borrowed, or derived from a lender, and whether it produces one
-new binding or a ground result. The sequencing rules below fix when each
-effectful subexpression is evaluated and which intermediate bindings remain
-live while later operands are checked.
+represented by an object with captures and an invocation method. The checker,
+compiler, and correspondence proofs for these forms are in
+[`compiler.md`](compiler.md). In particular, every form makes clear whether
+its operands are moved, copied, borrowed, or derived from a lender, and whether
+it produces one new binding or a ground result. The sequencing rules below fix
+when each effectful subexpression is evaluated and which intermediate bindings
+remain live while later operands are checked.
 
 ### Object and method shapes
 
@@ -538,8 +560,8 @@ The source-mode checker must establish all of the following:
    method return is persistent and discharges all call-local loans before the
    return jump.
 3. Affine bindings are consumed at most once. Copying is permitted only for
-   `borrows` and `borrows+shares`, and through the explicit `clone` or `share`
-   operations where required.
+   `borrows` and `borrows+shares`, through implicit use-copy or explicit
+   `clone` and `share` where required.
 4. Object construction moves a disjoint union of whole capture trees. A
    method call requires a known receiver signature and constructs exactly the
    corresponding method-symbol frame with a persistent `ret` slot, `self`,
@@ -557,32 +579,32 @@ The source-mode checker must establish all of the following:
 5. Every operation whose heap primitive requires a leaf, mutably-clear target,
    or cloneable value has that requirement checked statically, using known
    symbol shapes where target structure is needed. Only the symbol check in
-   a source `guess` and the case lookup at a jump remain run-time checks; a
-   failed guess, method lookup, or unmatched object case gets stuck. In
-   particular, sequencing continuations check every operand result and loan
-   conflict before the next side-effect is evaluated. A method's declared
-   return cloneability is enforced at its return jump and exposed as the
-   caller's result flag; a `shares` return is cloneable automatically.
+   a source `guess` and the case lookup at a `match` jump remain run-time
+   checks; a failed guess or unmatched object case gets stuck. Accepted
+   method calls have a statically selected implementation case. In particular,
+   sequencing continuations check every operand result and loan conflict before
+   the next side-effect is evaluated. A method's declared return cloneability
+   is enforced at its return jump and exposed as the caller's result flag; a
+   `shares` return is cloneable automatically.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants, including I1–I3.
 
 ## Proof obligations
 
-The first proof obligation is a **compilation correspondence**: a well-moded
-source term and context compile to a continuation command and Δ such that heap
-realizations preserve object symbols, capture slots, method symbols and frame
-shapes, modes, lenders, cloneability flags including declared method-return
-cloneability, known-symbol annotations, and left-to-right intermediate binding
-contexts, including the `retval` placeholder and final result. The second is
-**mode-checker soundness**: every source reduction
-step, including each sequenced effect and swap, corresponds to a sequence of
-permitted continuation steps and preserves the continuation invariants. The
-third is **allocation and cleanup safety**: composite operations, including
-object construction, method-frame and return-continuation construction, return
-swaps, and slot swaps, cannot fail after their source-side preconditions have
-been checked. In particular, a return jump annotates `ret`, the derived output
-loan inherits that annotation, and the subsequent swap and pivot need no
-additional run-time shape check.
+The compilation correspondence, mode-checker soundness, and allocation and
+cleanup safety proofs are given in [`compiler.md`](compiler.md). In summary,
+they establish that a well-moded source term and context compile to a
+continuation command and Δ preserving object symbols, capture slots, method
+symbols and frame shapes, modes, lenders, cloneability flags including declared
+method-return cloneability, known-symbol annotations, path hints, and
+left-to-right intermediate binding contexts; that every source reduction step
+corresponds to permitted continuation steps and preserves the continuation
+invariants; and that composite operations, including object construction,
+method-frame and return-continuation construction, return swaps, and slot
+swaps, cannot fail after their source-side preconditions have been checked. In
+particular, a return jump annotates `ret`, the derived output loan inherits
+that annotation, and the subsequent swap and pivot need no additional run-time
+shape check.
 
 ## Open questions
 

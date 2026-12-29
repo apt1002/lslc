@@ -221,7 +221,8 @@ preconditions are checked statically.
 
 #### Node construction
 
-`let x = τ { s₁ = y₁; …; sₙ = yₙ }; ...` constructs a node of symbol τ.
+`let x = τ { s₁ = y₁; …; sₙ = yₙ }; ...` constructs a node of
+symbol τ.
 The names yᵢ are existing distinct local bindings, one for every slot sᵢ of
 τ. Their modes and lending relations must match the shape of τ. They must also
 form a disjoint union of complete trees in the current binding forest: each
@@ -411,11 +412,11 @@ slot becomes `local`, and `old : mutates @ %Saved` points to u.
 
 `jump τ.s` is the only control-flow instruction. It requires shape(τ) to exist
 and s to be a slot of shape(τ), and the current binding forest to realize
-shape(τ) under a chosen realization π, written Δ ⊨_π τ. The jump supplies τ as
-the annotation of the mutator. This annotation is control metadata, not a
-node-symbol assignment. Slot s is the **selector slot**; its binding is π(s),
-whose target is the **retained operand**, with symbol σ. The mode and lender
-of the retained operand are the declared mode and lender of slot s in
+shape(τ) under a chosen realization π, written Δ ⊨_π τ. The jump supplies
+τ as the annotation of the mutator. This annotation is control metadata, not
+a node-symbol assignment. Slot s is the **selector slot**; its binding is
+π(s), whose target is the **retained operand**, with symbol σ. The mode and
+lender of the retained operand are the declared mode and lender of slot s in
 shape(τ). In particular, the retained operand can be a loan supported by
 another slot of shape(τ) without any ambiguity about its support path.
 
@@ -528,7 +529,8 @@ the command is checked in the updated Δ. The rules are:
   annotated `@ τ`, and shape(τ) to have slot s. The modes of y and s and their
   mutably-clear or leaf conditions must satisfy the heap dereference rule for
   L. Add a borrower `x : L` of y with no symbol annotation, flagged when
-  flag(y) holds or L is `borrows+shares`.
+  flag(y) holds, slot s is cloneable, or L is `borrows+shares`. The slot case
+  uses invariant I2: a cloneable slot targets a cloneable node.
 - **Swap.** `let x = swap y at s with z` requires y to be a leaf
   `borrows+mutates` binding annotated `@ τ`, and s to be a persistent leaf
   slot of shape(τ), with mode μ. It also requires z to be a leaf persistent
@@ -558,10 +560,10 @@ the command is checked in the updated Δ. The rules are:
   lenders and no symbol annotations, flagged by the same lender-first rule as
   case entry, together with the fresh persistent binding `z : mutates @ τ`,
   flagged exactly when shape(τ) is cloneable.
-- **Jump.** `jump τ.s` requires s to be a slot of shape(τ) and Δ ⊨_π τ for
-  some π. It is terminal. On observing the target symbol σ of binding π(s), it
-  enters `case τ.s is σ` in its initial context; if there is no such case,
-  execution is stuck.
+- **Jump.** `jump τ.s` requires s to be a slot of shape(τ) and
+  Δ ⊨_π τ for some π. It is terminal. On observing the target symbol σ of
+  binding π(s), it enters `case τ.s is σ` in its initial context; if there
+  is no such case, execution is stuck.
 
 ### Soundness proof
 
@@ -614,8 +616,9 @@ holds.
 preserve the targets of flagged bindings, remove their binding, or copy an
 existing flag, so their obligations follow directly from I3 before the step.
 For `deref`, flag(y) gives K for y's target and hence, by H3 and propagation,
-for slot s's target; if L is `borrows+shares`, that target is shared and I1
-gives K. Construction flags its fresh binding only for a cloneable shape: then
+for slot s's target; a cloneable slot s gives the same conclusion directly by
+I2; and if L is `borrows+shares`, that target is shared and I1 gives K.
+Construction flags its fresh binding only for a cloneable shape: then
 there is no `borrows+mutates` slot, every `mutates` slot has a flagged source
 binding and hence a K target, and every `shares` slot has a shared target
 satisfying K by I1. Thus the fresh node is K. Clone requires a flagged source,
