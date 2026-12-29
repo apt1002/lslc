@@ -267,6 +267,8 @@ class Parser:
         self.expect_text(")")
         self.expect_text(":")
         return_mode = self.parse_mode(allow_omitted_lender=False)
+        if not return_mode.is_persistent:
+            raise self.error("method return mode must be persistent")
         return_marker = self.parse_optional_cloneable()
         self.expect_text("{")
         body = self.parse_term()
@@ -361,7 +363,7 @@ class Parser:
     def parse_postfix(self) -> Expr:
         expr = self.parse_primary()
         while self.accept_text("."):
-            name = self.expect_name()
+            name = self.expect_ident()
             if self.accept_text("("):
                 args = self.parse_arg_list_after_open()
                 expr = MethodCall(expr, name, args)
@@ -371,6 +373,11 @@ class Parser:
 
     def parse_primary(self) -> Expr:
         if self.current.kind == "word" and "+" not in self.current.text:
+            if (
+                self.current.text in _RESERVED
+                and self.current.text != "self"
+            ):
+                raise self.error("expected a user identifier")
             name = self.expect_name()
             if self.accept_text("("):
                 args = self.parse_arg_list_after_open()

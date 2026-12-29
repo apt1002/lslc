@@ -850,10 +850,11 @@ class SourceChecker:
             next_state.env = env
             for arm in term.arms:
                 arm_state = next_state.clone()
-                selector = arm_state.bindings[value.name].binding
+                selector_live = arm_state.bindings[value.name]
+                selector = selector_live.binding
                 arm_state.bindings[value.name] = LiveBinding(
                     Binding(selector.mode, arm.tag, selector.cloneable),
-                    None,
+                    selector_live.path,
                 )
                 arm_state, recovery_ops = self._recover_symbols(
                     arm_state,
@@ -970,6 +971,12 @@ class SourceChecker:
             index: int, current: State, values: tuple[Value, ...]
         ) -> Command:
             if index == len(expr.args):
+                for pos, value in enumerate(values):
+                    if value.name not in current.bindings:
+                        raise self.fail(
+                            f"{description}: argument {pos} was consumed "
+                            f"while evaluating a later argument"
+                        )
                 result_name = self.fresh_name()
                 mapping = tuple(
                     (slot.name, values[pos].name)
@@ -1273,6 +1280,12 @@ class SourceChecker:
         frame_slots = list(frame_shape.slots)
         if len(operands) != len(frame_slots) - 1:
             raise self.fail("internal error: call operand count mismatch")
+        for index, operand in enumerate(operands):
+            if operand.name not in state.bindings:
+                raise self.fail(
+                    f"{description}: operand {index} was consumed while "
+                    f"evaluating a later operand"
+                )
         slot_index = {slot.name: index for index, slot in enumerate(frame_slots)}
         operands_list = list(operands)
 
@@ -1493,19 +1506,6 @@ class SourceChecker:
                 context=f"{description}: consume reconstructed loan",
             )
 
-        consumed_runtime = set(frame_source_names) | set(reconstruct_sources)
-        for operand in ret_operands.values():
-            if (
-                operand.live.binding.mode.is_loan
-                and operand.live.binding.mode.kind is ModeKind.BORROWS_MUTATES
-            ):
-                consumed_runtime.add(operand.name)
-        end_env = {
-            name: runtime
-            for name, runtime in state.env.items()
-            if runtime not in consumed_runtime
-        }
-
         unset_name = self.fresh_name()
         current = self._emit(
             current,
@@ -1526,6 +1526,11 @@ class SourceChecker:
             for name in current.bindings
             if name not in persistent_trees and name != unset_name
         ]
+        end_env = {
+            name: runtime
+            for name, runtime in state.env.items()
+            if runtime in captured_names
+        }
         captured_paths = {
             name: current.bindings[name].path for name in captured_names
         }
@@ -1948,10 +1953,6 @@ class SourceChecker:
                 raise self.fail(
                     f"{description}: object {symbol!r} has no capture {expr.slot!r}"
                 )
-            if expected.check_lender and expected.lender != value.name:
-                raise self.fail(
-                    f"{description}: slot selection borrows from the receiver"
-                )
             ops: list[Op] = []
             current = next_state
             if value.live.binding.mode.is_loan:
@@ -1965,6 +1966,13 @@ class SourceChecker:
                     },
                     context=description,
                 )
+                if value.name not in next_state.env.values():
+                    current = self._emit(
+                        current,
+                        ops,
+                        DiscardOp(value.name),
+                        context=f"{description}: splice receiver loan",
+                    )
             else:
                 temp = self.fresh_name()
                 temp_mode = (
@@ -1999,10 +2007,18 @@ class SourceChecker:
             self._check_expected(result_value, expected, description)
             return prepend_ops(ops, finish(result_value, current))
 
+        receiver_expected = (
+            Expected(
+                kind=ModeKind.BORROWS_MUTATES,
+                allow_auto_borrow=True,
+            )
+            if expected.kind is ModeKind.BORROWS_MUTATES
+            else Expected()
+        )
         return self._eval_expr(
             expr.receiver,
             state,
-            Expected(),
+            receiver_expected,
             consume=False,
             finish=after_receiver,
             description=f"{description} receiver",
@@ -2101,10 +2117,6 @@ class SourceChecker:
             )
 
         def after_lender(value: Value, next_state: State) -> Command:
-            if expected.check_lender and expected.lender != value.name:
-                raise self.fail(
-                    f"{description}: borrow does not use the expected lender"
-                )
             ops: list[Op] = []
             result = self.fresh_name()
             current = self._emit(
@@ -2114,14 +2126,29 @@ class SourceChecker:
                 paths={result: ()},
                 context="borrow",
             )
+            if (
+                value.live.binding.mode.is_loan
+                and value.name not in next_state.env.values()
+            ):
+                current = self._emit(
+                    current,
+                    ops,
+                    DiscardOp(value.name),
+                    context="borrow temporary lender cleanup",
+                )
             result_value = Value(result, current.bindings[result])
             self._check_expected(result_value, expected, description)
             return prepend_ops(ops, finish(result_value, current))
 
+        lender_expected = (
+            Expected(kind=expr.kind)
+            if isinstance(expr.lender, SlotAccess)
+            else Expected()
+        )
         return self._eval_expr(
             expr.lender,
             state,
-            Expected(),
+            lender_expected,
             consume=False,
             finish=after_lender,
             description=f"{description} lender",
@@ -2239,6 +2266,11 @@ class SourceChecker:
             def after_replacement(
                 replacement: Value, after_state: State
             ) -> Command:
+                if value.name not in after_state.bindings:
+                    raise self.fail(
+                        f"{description}: swap receiver was consumed while "
+                        f"evaluating the replacement"
+                    )
                 ops: list[Op] = []
                 current = after_state
                 result_name = self.fresh_name()
