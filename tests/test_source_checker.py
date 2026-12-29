@@ -99,6 +99,8 @@ def test_fix_share_and_shared_clone() -> None:
         let s : shares = fix b;
         let q : borrows+shares from s = borrow borrows+shares from s;
         let s2 : shares = share q;
+        drop q;
+        drop s;
         let r : borrows from s2 = borrow borrows from s2;
         let c : mutates = clone r;
         c
@@ -264,6 +266,33 @@ def test_method_calls_returns_and_dispatch() -> None:
         s
         """
     )
+
+
+def test_same_method_name_with_distinct_signatures_uses_distinct_symbols() -> None:
+    compilation = compile_ok(
+        BASE
+        + """
+        object A () {
+          fn m(self : mutates) : mutates {
+            return Nil()
+          }
+        }
+        object B () {
+          fn m(self : mutates, x : mutates) : mutates {
+            return x
+          }
+        }
+        let a : mutates = A();
+        let b : mutates = B();
+        let r : mutates = b.m(Nil());
+        let s : mutates = a.m();
+        drop r;
+        s
+        """
+    )
+    assert len(
+        [signature for signature in compilation.method_symbols if signature.name == "m"]
+    ) == 2
 
 
 def test_parameter_forwarding_and_move_semantics() -> None:
@@ -594,6 +623,16 @@ def test_loan_mode_and_lender_errors() -> None:
         """,
         "cannot borrow borrows\\+mutates",
     )
+    compile_error(
+        BASE
+        + """
+        let b : mutates = Nil();
+        let q : borrows from b = borrow borrows from b;
+        drop b;
+        Nil()
+        """,
+        "not a leaf",
+    )
 
 
 def test_cloneability_and_return_errors() -> None:
@@ -648,6 +687,38 @@ def test_cloneability_and_return_errors() -> None:
         fix b
         """,
         "target must be cloneable",
+    )
+    compile_error(
+        """
+        object Nil () { }
+        object Unflag (x : mutates) { }
+        object Box () {
+          fn make(self : mutates) : mutates {
+            return Unflag(Nil())
+          }
+        }
+        let b : mutates = Box();
+        let r : mutates = b.make();
+        let q : borrows from r = borrow borrows from r;
+        clone q
+        """,
+        "must be flagged cloneable",
+    )
+    compile_ok(
+        """
+        object Nil () { }
+        object Val (x : mutates [cloneable]) { }
+        object Box () {
+          fn make(self : mutates) : mutates [cloneable] {
+            return Val(Nil())
+          }
+        }
+        let b : mutates = Box();
+        let r : mutates = b.make();
+        let q : borrows from r = borrow borrows from r;
+        let c : mutates = clone q;
+        c
+        """
     )
     compile_error(
         """

@@ -910,7 +910,7 @@ class SourceChecker:
                 ModeKind.BORROWS,
                 ModeKind.BORROWS_SHARES,
             )
-            if consume and copyable and runtime in state.env.values():
+            if consume and copyable:
                 result = self.fresh_name()
                 next_state = self._emit(
                     next_state,
