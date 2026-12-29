@@ -13,6 +13,10 @@ Repository layout:
 ## Heap model
 - [open] Refine overlap and ownership to ranges or places inside nodes for
   array slices; see `docs/heap.md`.
+- [todo] Allow multiple mutable loan paths that begin with the same edge when
+  their targets do not overlap, instead of forbidding more than one such
+  mutable descent; see `docs/heap.md`, `docs/continuations.md`, and
+  `docs/compiler.md`.
 
 ## Heap library
 - [done] Prove the Clone Correspondence Lemma, including preservation of
