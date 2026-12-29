@@ -120,13 +120,18 @@ class MethodSignature:
 
 
 @dataclass(frozen=True)
-class MethodInfo:
-    object_name: str
-    decl: MethodDecl
+class MethodTarget:
     signature: MethodSignature
     symbol: str
     frame_shape: Shape
     return_shape: Shape
+
+
+@dataclass(frozen=True)
+class MethodInfo:
+    object_name: str
+    decl: MethodDecl
+    target: MethodTarget
     param_runtime_names: tuple[str, ...]
 
 
@@ -152,7 +157,6 @@ class SourceChecker:
         self.object_decls: dict[str, ObjectDecl] = {}
         self.object_shapes: dict[str, Shape] = {}
         self.method_infos: list[MethodInfo] = []
-        self.methods_by_object: dict[str, dict[str, MethodInfo]] = {}
         self.method_symbols: dict[MethodSignature, str] = {}
 
     def fail(self, message: str) -> SourceCheckError:
@@ -355,7 +359,6 @@ class SourceChecker:
             self.object_decls[obj.name] = obj
             shape = self._build_object_shape(obj)
             self.object_shapes[obj.name] = shape
-            self.methods_by_object[obj.name] = {}
         for obj in program.objects:
             seen_methods: set[str] = set()
             for decl in obj.methods:
@@ -368,28 +371,14 @@ class SourceChecker:
                 signature, param_names = self._resolve_method(
                     obj, decl
                 )
-                if signature in self.method_symbols:
-                    symbol = self.method_symbols[signature]
-                    info = self._make_method_info(
-                        obj, decl, signature, symbol, param_names
-                    )
-                else:
-                    symbol = self.fresh_symbol("%M")
-                    frame_shape = self._register_method_shapes(
-                        symbol, signature
-                    )
-                    self.method_symbols[signature] = symbol
-                    info = MethodInfo(
-                        obj.name,
-                        decl,
-                        signature,
-                        symbol,
-                        frame_shape,
-                        self.shapes[f"%Return{symbol}"],
-                        param_names,
-                    )
+                target = self._method_target(signature)
+                info = MethodInfo(
+                    obj.name,
+                    decl,
+                    target,
+                    param_names,
+                )
                 self.method_infos.append(info)
-                self.methods_by_object[obj.name][decl.name] = info
     def _build_object_shape(self, obj: ObjectDecl) -> Shape:
         seen: dict[str, int] = {}
         slots: list[SlotDecl] = []
@@ -483,24 +472,22 @@ class SourceChecker:
         self.add_shape(return_shape)
         return frame_shape
 
-    def _make_method_info(
+    def _method_target(
         self,
-        obj: ObjectDecl,
-        decl: MethodDecl,
         signature: MethodSignature,
-        symbol: str,
-        param_names: tuple[str, ...],
-    ) -> MethodInfo:
-        frame_shape = self.shapes[symbol]
-        return_shape = self.shapes[f"%Return{symbol}"]
-        return MethodInfo(
-            obj.name,
-            decl,
+    ) -> MethodTarget:
+        symbol = self.method_symbols.get(signature)
+        if symbol is None:
+            symbol = self.fresh_symbol("%M")
+            frame_shape = self._register_method_shapes(symbol, signature)
+            self.method_symbols[signature] = symbol
+        else:
+            frame_shape = self.shapes[symbol]
+        return MethodTarget(
             signature,
             symbol,
             frame_shape,
-            return_shape,
-            param_names,
+            self.shapes[f"%Return{symbol}"],
         )
 
     def _compile_program(self, program: Program) -> LoweredSource:
@@ -515,7 +502,7 @@ class SourceChecker:
             )
             self.add_case(
                 Case(
-                    info.symbol,
+                    info.target.symbol,
                     "self",
                     info.object_name,
                     command,
@@ -541,7 +528,7 @@ class SourceChecker:
 
     def _method_initial_state(self, info: MethodInfo) -> State:
         ctx = shape_context(
-            info.frame_shape,
+            info.target.frame_shape,
             selector="self",
             target_symbol=info.object_name,
         )
@@ -659,7 +646,7 @@ class SourceChecker:
                     description="program return",
                 )
             info = boundary.method
-            result_slot = info.return_shape.slot_map["result"]
+            result_slot = info.target.return_shape.slot_map["result"]
             return self._eval_expr(
                 term.expr,
                 state,
@@ -713,7 +700,7 @@ class SourceChecker:
                     description="program expression",
                 )
             info = boundary.method
-            result_slot = info.return_shape.slot_map["result"]
+            result_slot = info.target.return_shape.slot_map["result"]
             return self._eval_expr(
                 term.expr,
                 state,
@@ -1001,62 +988,31 @@ class SourceChecker:
         description: str,
     ) -> Command:
         def after_receiver(value: Value, next_state: State) -> Command:
-            symbol = value.live.binding.symbol
-            if symbol is None:
-                raise self.fail(
-                    f"{description}: receiver symbol must be known before call"
-                )
-            info = self.methods_by_object.get(symbol, {}).get(expr.method)
-            if info is None:
-                raise self.fail(
-                    f"{description}: object {symbol!r} has no method "
-                    f"{expr.method!r}"
-                )
-            if expr.return_kind is not info.signature.return_mode:
-                raise self.fail(
-                    f"{description}: method {symbol}.{expr.method} returns "
-                    f"{info.signature.return_mode.value}, not "
-                    f"{expr.return_kind.value}"
-                )
-            if len(expr.args) != len(info.decl.params):
-                raise self.fail(
-                    f"{description}: method {symbol}.{expr.method} expects "
-                    f"{len(info.decl.params)} arguments, found {len(expr.args)}"
-                )
-            self_slot = info.frame_shape.slot_map["self"]
-            receiver_kind = value.live.binding.mode.kind
-            if receiver_kind is not self_slot.mode.kind:
-                raise self.fail(
-                    f"{description}: receiver mode {receiver_kind.value} "
-                    f"must exactly match self slot mode "
-                    f"{self_slot.mode.kind.value}"
-                )
-            operands: tuple[Value, ...] = (value,)
-
             def eval_args(
                 index: int,
                 current: State,
                 values: tuple[Value, ...],
             ) -> Command:
                 if index == len(expr.args):
+                    signature = MethodSignature(
+                        expr.method,
+                        tuple(
+                            operand.live.binding.mode.kind
+                            for operand in values
+                        ),
+                        expr.return_kind,
+                    )
+                    target = self._method_target(signature)
                     return self._finish_call(
-                        info,
+                        target,
                         values,
                         current,
                         expected,
                         finish,
                         description,
                     )
-                slot = info.frame_shape.slots[index + 2]
 
                 def after_arg(arg_value: Value, after_state: State) -> Command:
-                    arg_kind = arg_value.live.binding.mode.kind
-                    if arg_kind is not slot.mode.kind:
-                        raise self.fail(
-                            f"{description}: argument {index} mode "
-                            f"{arg_kind.value} must exactly match slot mode "
-                            f"{slot.mode.kind.value}"
-                        )
                     return eval_args(
                         index + 1,
                         after_state,
@@ -1072,7 +1028,7 @@ class SourceChecker:
                     description=f"{description} argument {index}",
                 )
 
-            return eval_args(0, next_state, operands)
+            return eval_args(0, next_state, (value,))
 
         return self._eval_expr(
             expr.receiver,
@@ -1085,14 +1041,16 @@ class SourceChecker:
 
     def _finish_call(
         self,
-        info: MethodInfo,
+        target: MethodTarget,
         operands: tuple[Value, ...],
         state: State,
         expected: Expected,
         finish: Finish,
         description: str,
     ) -> Command:
-        frame_shape = info.frame_shape
+        frame_shape = target.frame_shape
+        return_shape = target.return_shape
+        symbol = target.symbol
         frame_slots = list(frame_shape.slots)
         if len(operands) != len(frame_slots) - 1:
             raise self.fail("internal error: call operand count mismatch")
@@ -1211,7 +1169,7 @@ class SourceChecker:
             ConstructOp(unset_name, "%Unset", ()),
             context=f"{description}: placeholder allocation",
         )
-        if info.return_shape.slot_map["result"].mode.kind is ModeKind.SHARES:
+        if return_shape.slot_map["result"].mode.kind is ModeKind.SHARES:
             current = self._emit(
                 current,
                 setup_ops,
@@ -1245,7 +1203,7 @@ class SourceChecker:
             extra_slots=(
                 SlotDecl(
                     retval_name,
-                    Mode(info.return_shape.slot_map["result"].mode.kind),
+                    Mode(return_shape.slot_map["result"].mode.kind),
                 ),
             ),
         )
@@ -1364,7 +1322,7 @@ class SourceChecker:
         current = self._emit(
             current,
             setup_ops,
-            ConstructOp(frame_name, info.symbol, frame_mapping_tuple),
+            ConstructOp(frame_name, symbol, frame_mapping_tuple),
             context=f"{description}: invocation frame construction",
         )
         if set(current.bindings) != {frame_name}:
@@ -1386,12 +1344,12 @@ class SourceChecker:
         )
         setup_command = prepend_ops(
             setup_ops,
-            Jump(info.symbol, "self"),
+            Jump(symbol, "self"),
         )
 
         resume_ops: list[Op] = []
         return_ctx = shape_context(
-            info.return_shape,
+            return_shape,
             selector="ret",
             target_symbol=call_symbol,
         )
@@ -1481,7 +1439,7 @@ class SourceChecker:
         resume_command = prepend_ops(resume_ops, resumed)
         self.add_case(
             Case(
-                info.return_shape.symbol,
+                return_shape.symbol,
                 "ret",
                 call_symbol,
                 resume_command,
@@ -1852,7 +1810,8 @@ class SourceChecker:
         state: State,
         info: MethodInfo,
     ) -> Command:
-        result_slot = info.return_shape.slot_map["result"]
+        return_shape = info.target.return_shape
+        result_slot = return_shape.slot_map["result"]
         if value.live.binding.mode.kind is not result_slot.mode.kind:
             raise self.fail("return value mode does not match method declaration")
         if "ret" not in state.bindings:
@@ -1862,7 +1821,7 @@ class SourceChecker:
         return_ops, _ = self._cleanup_to(state, {"ret", value.name})
         return prepend_ops(
             return_ops,
-            Jump(info.return_shape.symbol, "ret"),
+            Jump(return_shape.symbol, "ret"),
         )
 
     def _finish_program(self, state: State, *, ops: list[Op]) -> Command:

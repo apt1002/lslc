@@ -143,20 +143,17 @@ still declares at most one method with a given source name. Parameter names
 are local to each method body; the compiler maps them onto canonical
 invocation-frame slots.
 
-The compiler must select a method symbol before constructing an invocation
-frame. Without a type checker, the current receiver must carry a known object
-symbol, established by construction, case dispatch, or an explicit `guess`
-(and preserved by operations that copy a known value); this determines the
-applicable declaration and method symbol. If `m` is the selected method
-symbol for object `C`'s declaration of `M`, compilation generates the dispatch
-case `case m.self is C`. The compiler rejects a call whose receiver symbol
-does not declare `M`, so every accepted method call has a matching case; a
-missing case at a jump can arise only from a non-exhaustive `match`. Removing
-lender positions from signatures makes an invocation-frame shape depend only
-on the ordered modes of `self` and the arguments and the return mode. The
-return mode is also stated explicitly at each call site. The current checker
-still consults the receiver symbol to find the declaration, verify the stated
-return mode, and choose `m`; dynamic dispatch will remove that requirement.
+The compiler can select a method symbol before knowing the receiver's object
+symbol. A call supplies the method name, the exact mode of the receiver and
+each argument, and an explicit return mode. These determine the call's
+`(M, signature)` pair directly; lender positions do not participate because
+every method-signature loan borrows from `ret`. The compiler therefore
+constructs the invocation frame with the corresponding method symbol `m` and
+executes `jump m.self`. For each object `C` declaring `M` with that signature,
+compilation generates the dispatch case `case m.self is C`; the jump selects
+the case matching the receiver's run-time object symbol. If no such case
+exists, execution gets stuck, which is a type error for a future checker to
+report statically rather than a loan-safety failure.
 
 All object and method declarations are top-level and mutually visible.
 Recursion and mutual recursion therefore need no separate recursive binder:
@@ -208,17 +205,18 @@ prefix forms above; a loan binder outside a method signature also includes its
 `from lender` clause. A method signature's receiver and parameter binders omit
 `from lender`, while its `return-prefix` is `*` or `$`. Capture declarations
 are separated by semicolons and method parameters by commas. A method call is
-receiver-first and repeats the selected method's return prefix after the dot:
+receiver-first and states its return prefix after the dot:
 `receiver.*M(arg₁, ..., argₙ)` returns a `mutates` value, while
-`receiver.$M(arg₁, ..., argₙ)` returns a `shares` value. The return prefix
-must agree with the selected method declaration. A slot selection `object.s`
-borrows from the receiver as required by the heap rules and dereferences its
-capture slot `s`. Thus inside a method body a capture is accessed as
-`self.name`, and inside a `match` arm the selected object's captures are
-accessed as `x.name`, where `x` is the arm's fresh discriminant binder.
+`receiver.$M(arg₁, ..., argₙ)` returns a `shares` value. The method name,
+operand modes, and return prefix together determine the method signature. A
+slot selection `object.s` borrows from the receiver as required by the heap
+rules and dereferences its capture slot `s`. Thus inside a method body a
+capture is accessed as `self.name`, and inside a `match` arm the selected
+object's captures are accessed as `x.name`, where `x` is the arm's fresh
+discriminant binder.
 
-Every method-call operand must already have the exact mode declared for the
-receiver or the corresponding parameter; no implicit borrow is inserted. A
+Every method-call operand contributes its actual mode to the call signature; no
+implicit borrow is inserted. A
 persistent value passed to a loan parameter is therefore wrapped in an explicit
 loan form, as in `b.*M(&x)`. Because a prefix loan form extends over a following
 postfix expression, a borrowed receiver is parenthesized: `(&*x).*M()` borrows
@@ -246,12 +244,11 @@ The expression forms have the following intended roles:
 - An object construction `C(expr, ...)` allocates a fresh node with known
   symbol `C` and moves the selected capture trees into its slots.
 - A method call `expr.*M(expr, ...)` or `expr.$M(expr, ...)` states its
-  persistent return mode. It must match the selected method declaration, and
-  every operand must have exactly the mode declared for the receiver or its
-  corresponding parameter. It uses the receiver's known object symbol to
-  select the method symbol, evaluates the receiver and arguments, constructs a
-  method frame with that symbol, pivots into it, and dispatches to the selected
-  object's method implementation.
+  persistent return mode. Every operand has its actual mode; the method name,
+  operand modes, and return mode determine the call signature and hence the
+  method symbol. The compiler evaluates the receiver and arguments, constructs
+  a method frame with that symbol, pivots into it, and executes `jump m.self`.
+  The receiver's run-time object symbol selects its implementation.
 - A slot selection `expr.name` borrows from the receiver object and dereferences
   its capture slot `name`, subject to the heap dereference and lending rules.
 - `match expr as x` preserves the scrutinee's identity and mode in `x`,
@@ -261,9 +258,9 @@ The expression forms have the following intended roles:
 - `guess x is C; term` observes the symbol of binding `x`, whose symbol is
   not already known, and asserts that it is object symbol `C`. It preserves
   `x`'s identity, mode, and lender; if the symbol is `C`, the checker knows it
-  throughout `term`, and otherwise execution gets stuck. It
-  supplies symbol knowledge for capture access, `swap`, and method calls when
-  construction or case dispatch has not done so.
+  throughout `term`, and otherwise execution gets stuck. It supplies symbol
+  knowledge for capture access and `swap` when construction or case dispatch
+  has not done so.
 - `drop`, `fix`, and `$` expose the corresponding heap ownership changes;
   `drop` is a sequencing term rather than a value-producing expression.
 - `&`, `&*`, and `&$` introduce explicit loans of the corresponding modes.
@@ -278,17 +275,17 @@ The expression forms have the following intended roles:
 The call result is the call-site continuation's `retval` binding. It has the
 declared return mode, but no symbol annotation: the swap into
 `retval` does not preserve the returned node's symbol as static metadata. A
-caller that needs the result's symbol must therefore use `guess` or `match`
-before capture access, `swap`, or a further method call.
+caller that needs the result's symbol for shape-dependent capture access or
+`swap` must therefore use `guess` or `match` first. A further method call does
+not need the symbol, because dispatch is performed at the method jump.
 
 `drop`, `fix`, `$`, the loan prefixes, and `swap` are primitive operations in
 this core. `drop` could later move into a library built from lower-level
 operations.
 There is no built-in `clone` operation: a program may define an ordinary method
 named `clone`, and a higher-level language may enforce a uniform `Clone` trait
-above this calculus. The intended way to invoke such a trait method when the
-receiver's symbol is not statically known is indirect dispatch; the current
-checker still requires a known receiver symbol for method calls.
+above this calculus. Dynamic method dispatch allows such a call to proceed even
+when the receiver's symbol is not statically known.
 
 There is no standalone lambda expression in this core. A function value is
 represented by an object with captures and an invocation method. The checker,
@@ -367,19 +364,17 @@ capture trees, so a loan capture is not moved without its lender. The selected
 trees move into the fresh object node as one composite step.
 
 For a method call `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler
-selects the method symbol from the receiver's known object symbol and verifies
-that the call's return prefix matches the selected declaration. Evaluation then
-proceeds receiver `e₀` first, followed by the arguments `e₁, ..., eₙ` from left
-to right, preserving the bindings needed for the call. The receiver must have
-exactly the declared `self` mode, and each argument must have exactly its
-declared parameter mode; no automatic loan is inserted. Generated intermediate
-continuations retain the receiver and every already evaluated argument with
-their exact modes and lending relations. A later argument that conflicts with
-one of those retained values is rejected while that intermediate continuation
-is checked. Only after all operands have succeeded does the compiler build the
-return continuation and persistent method frame, pivot into the frame, and
-dispatch with a jump. No temporary binding is silently duplicated or copied for
-dispatch.
+evaluates receiver `e₀` first, followed by the arguments `e₁, ..., eₙ` from left
+to right, preserving the bindings needed for the call. No automatic loan is
+inserted. Generated intermediate continuations retain the receiver and every
+already evaluated argument with their exact modes and lending relations. A
+later argument that conflicts with one of those retained values is rejected
+while that intermediate continuation is checked. Only after all operands have
+succeeded does the compiler read their modes, form the `(M, signature)` pair
+with the call's return prefix, select the method symbol, build the return
+continuation and persistent method frame, pivot into the frame, and dispatch
+with a jump. The receiver's object symbol is not consulted during compilation.
+No temporary binding is silently duplicated or copied for dispatch.
 
 For `match e as x`, evaluate `e` once and bind `x` to the resulting object
 without changing its mode or identity. Inspect the object symbol and enter
@@ -452,7 +447,8 @@ parameters, while the target of `self` remains the receiver object with exactly
 the mode declared by the method. A following `jump m.self` annotates the
 frame with `m` and dispatches on the receiver's object symbol `C`, selecting
 the case `case m.self is C` compiled from object `C`'s implementation of that
-signature. The method body may refer to `self`, its parameters, and
+signature. If no such case exists, execution gets stuck before entering a
+method body. The method body may refer to `self`, its parameters, and
 `self.name` capture selections with exactly the declared modes. Method
 dispatch never copies or replaces the receiver.
 
@@ -559,13 +555,13 @@ The source-mode checker must establish all of the following:
    `borrows` and `borrows+shares`, through implicit use-copy or explicit
    `$` where required.
 4. Object construction moves a disjoint union of whole capture trees. A
-   method call requires a known receiver symbol, a return prefix matching the
-   selected declaration, and operands with exactly the modes of their
-   invocation-frame slots, with no implicit borrowing. It constructs exactly
-   the corresponding method-symbol frame with a persistent `ret` slot, `self`,
-   and the parameters, together with a return continuation whose persistent
-   `retval` slot of the return mode holds an `%Unset` placeholder; a `match`
-   binds its discriminant without cloning or moving captures. A swap requires
+   method call forms its signature from the method name, the actual operand
+   modes, and the explicit return prefix, with no implicit borrowing. It
+   constructs exactly the corresponding method-symbol frame with a persistent
+   `ret` slot, `self`, and the parameters, together with a return continuation
+   whose persistent `retval` slot of the return mode holds an `%Unset`
+   placeholder; a `match` binds its discriminant without cloning or moving
+   captures. A swap requires
    a leaf `borrows+mutates` receiver with a known object symbol, a persistent
    leaf slot of that object's capture shape, and a leaf replacement of the
    slot's mode; it consumes the replacement, returns the displaced value, and
@@ -576,12 +572,11 @@ The source-mode checker must establish all of the following:
    return jump.
 5. Every operation whose heap primitive requires a leaf or mutably-clear target
    has that requirement checked statically, using known symbol shapes where
-   target structure is needed. Only the symbol check in a source `guess` and
-   the case lookup at a `match` jump remain run-time checks; a failed guess or
-   unmatched object case gets stuck. Accepted method calls have a statically
-   selected implementation case. In particular, sequencing continuations check
-   every operand result and loan conflict before the next side-effect is
-   evaluated.
+   target structure is needed. The only run-time symbol checks are a source
+   `guess`, the case lookup at a `match` jump, and the case lookup at a method
+   jump; a failed guess or unmatched object case gets stuck. In particular,
+   sequencing continuations check every operand result and loan conflict before
+   the next side-effect is evaluated.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants.
 
@@ -604,14 +599,11 @@ shape check.
 
 ## Open questions
 
-- How should a future type checker resolve a source method name to one of its
-  method symbols, and how should it represent method availability and match
-  exhaustiveness?
-- Now that method-signature loans all borrow from `ret` and each call states
-  its return mode and exact operand modes explicitly, what is the smallest
-  continuation-level dispatch protocol that selects a method implementation
-  from the receiver's run-time symbol without requiring that symbol
-  statically at the source call?
+- How should a future type checker establish that a receiver supports the
+  method signature selected at a call site, so unmatched method jumps become
+  static errors, and check match exhaustiveness?
+- How should trait-like interfaces group method signatures and their return
+  modes above the current object-level dispatch cases?
 - Which symbol facts should a future type checker infer, so that explicit
   `guess` operations can be eliminated or reduced?
 - How should ground values, arithmetic, and payload types be introduced

@@ -10,6 +10,7 @@ from lslc import (
     check_continuation_program,
     compile_source,
 )
+from lslc.model import ModeKind
 
 
 def compile_ok(source: str) -> Compilation:
@@ -21,6 +22,31 @@ def compile_ok(source: str) -> Compilation:
 def compile_error(source: str, fragment: str) -> None:
     with pytest.raises(SourceCheckError, match=fragment):
         compile_source(textwrap.dedent(source))
+
+
+def method_symbol_for(
+    compilation: Compilation,
+    name: str,
+    modes: tuple[ModeKind, ...],
+    return_mode: ModeKind,
+) -> str:
+    matches = [
+        symbol
+        for signature, symbol in compilation.method_symbols.items()
+        if signature.name == name
+        and signature.modes == modes
+        and signature.return_mode is return_mode
+    ]
+    assert len(matches) == 1
+    return matches[0]
+
+
+def method_case_targets(compilation: Compilation, symbol: str) -> set[str]:
+    return {
+        case.target_symbol
+        for case in compilation.continuation.cases
+        if case.mutator_symbol == symbol and case.selector_slot == "self"
+    }
 
 
 BASE = "object Nil () { }\n"
@@ -273,39 +299,10 @@ def test_method_calls_returns_and_dispatch() -> None:
     )
 
 
-def test_method_call_return_mode_must_match_declaration() -> None:
-    compile_error(
+def test_method_call_uses_exact_mode_signature() -> None:
+    compilation = compile_ok(
         BASE
         + """
-        object Box (*x) {
-          fn *m(&*self) {
-            return Nil()
-          }
-        }
-        let *b = Box(Nil());
-        let $r = (&*b).$m();
-        r
-        """,
-        "method Box.m returns mutates, not shares",
-    )
-    compile_error(
-        BASE
-        + """
-        object Box (*x) {
-          fn $m(&*self) {
-            return fix Nil()
-          }
-        }
-        let *b = Box(Nil());
-        let *r = (&*b).*m();
-        r
-        """,
-        "method Box.m returns shares, not mutates",
-    )
-
-
-def test_method_call_modes_must_be_explicit() -> None:
-    prefix = BASE + """
         object Box (*x) {
           fn *m(&*self) {
             return Nil()
@@ -317,18 +314,118 @@ def test_method_call_modes_must_be_explicit() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-    """
-    compile_error(
-        prefix + "b.*m()",
-        "receiver mode mutates must exactly match self slot mode "
-        "borrows\\+mutates",
+        let *r = (&*b).*m();
+        let *s = b.*n(&c);
+        drop r;
+        s
+        """
     )
-    compile_error(
-        prefix + "b.*n(c)",
-        "argument 0 mode mutates must exactly match slot mode borrows",
+    m_symbol = method_symbol_for(
+        compilation,
+        "m",
+        (ModeKind.BORROWS_MUTATES,),
+        ModeKind.MUTATES,
     )
-    compile_ok(prefix + "let *r = (&*b).*m(); r")
-    compile_ok(prefix + "let *r = b.*n(&c); r")
+    n_symbol = method_symbol_for(
+        compilation,
+        "n",
+        (ModeKind.MUTATES, ModeKind.BORROWS),
+        ModeKind.MUTATES,
+    )
+    assert method_case_targets(compilation, m_symbol) == {"Box"}
+    assert method_case_targets(compilation, n_symbol) == {"Box"}
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "modes", "return_mode"),
+    [
+        (
+            """
+            object Box (*x) {
+              fn *m(&*self) { return Nil() }
+            }
+            let *b = Box(Nil());
+            let $r = (&*b).$m();
+            r
+            """,
+            "m",
+            (ModeKind.BORROWS_MUTATES,),
+            ModeKind.SHARES,
+        ),
+        (
+            """
+            object Box (*x) {
+              fn $m(&*self) { return fix Nil() }
+            }
+            let *b = Box(Nil());
+            let *r = (&*b).*m();
+            r
+            """,
+            "m",
+            (ModeKind.BORROWS_MUTATES,),
+            ModeKind.MUTATES,
+        ),
+        (
+            """
+            object Box (*x) {
+              fn *m(&*self) { return Nil() }
+            }
+            let *b = Box(Nil());
+            let *r = b.*m();
+            r
+            """,
+            "m",
+            (ModeKind.MUTATES,),
+            ModeKind.MUTATES,
+        ),
+        (
+            """
+            object Box (*x) {
+              fn *m(*self, &p) { return Nil() }
+            }
+            let *b = Box(Nil());
+            let *c = Box(Nil());
+            let *r = b.*m(c);
+            r
+            """,
+            "m",
+            (ModeKind.MUTATES, ModeKind.MUTATES),
+            ModeKind.MUTATES,
+        ),
+        (
+            """
+            let *x = Nil();
+            let *r = x.*missing();
+            r
+            """,
+            "missing",
+            (ModeKind.MUTATES,),
+            ModeKind.MUTATES,
+        ),
+        (
+            """
+            object Box (*x) {
+              fn *m(*self) { return Nil() }
+            }
+            let *b = Box(Nil());
+            let *r = b.*m(Nil());
+            r
+            """,
+            "m",
+            (ModeKind.MUTATES, ModeKind.MUTATES),
+            ModeKind.MUTATES,
+        ),
+    ],
+)
+def test_unmatched_method_signatures_have_no_cases(
+    source: str,
+    name: str,
+    modes: tuple[ModeKind, ...],
+    return_mode: ModeKind,
+) -> None:
+    compilation = compile_ok(BASE + source)
+    symbol = method_symbol_for(compilation, name, modes, return_mode)
+    assert method_case_targets(compilation, symbol) == set()
 
 
 def test_same_method_name_with_distinct_signatures_uses_distinct_symbols() -> None:
@@ -464,7 +561,7 @@ def test_direct_return_supported_loan_reconstruction() -> None:
     )
 
 
-def test_method_result_symbol_requires_guess_or_match() -> None:
+def test_method_dispatch_does_not_require_receiver_symbol() -> None:
     prefix = BASE + """
         object Box (*x) {
           fn *id(&*self) {
@@ -476,14 +573,21 @@ def test_method_result_symbol_requires_guess_or_match() -> None:
         }
         let *b = Box(Nil());
     """
-    compile_error(
+    compilation = compile_ok(
         prefix
         + """
-        let *r = (&*(b.*wrap())).*id();
-        r
-        """,
-        "receiver symbol must be known before call",
+        let *r = b.*wrap();
+        let *z = (&*r).*id();
+        z
+        """
     )
+    id_symbol = method_symbol_for(
+        compilation,
+        "id",
+        (ModeKind.BORROWS_MUTATES,),
+        ModeKind.MUTATES,
+    )
+    assert method_case_targets(compilation, id_symbol) == {"Box"}
     compile_ok(
         prefix
         + """
@@ -502,6 +606,35 @@ def test_method_result_symbol_requires_guess_or_match() -> None:
         }
         """
     )
+
+
+def test_dynamic_dispatch_uses_one_symbol_across_objects() -> None:
+    compilation = compile_ok(
+        BASE
+        + """
+        object A () {
+          fn *m(*self) { return Nil() }
+        }
+        object B () {
+          fn *m(*self) { return Nil() }
+        }
+        object C () {
+          fn *m(*self) { return Nil() }
+          fn *unwrap(*self) { return self }
+        }
+        let *c = C();
+        let *r = c.*unwrap();
+        let *z = r.*m();
+        z
+        """
+    )
+    symbol = method_symbol_for(
+        compilation,
+        "m",
+        (ModeKind.MUTATES,),
+        ModeKind.MUTATES,
+    )
+    assert method_case_targets(compilation, symbol) == {"A", "B", "C"}
 
 
 @pytest.mark.parametrize(
@@ -867,7 +1000,7 @@ def test_call_and_return_supported_overlap_errors() -> None:
     )
 
 
-def test_guess_match_and_method_lookup_errors() -> None:
+def test_guess_and_match_errors() -> None:
     compile_error(
         BASE + "guess x is Nil; Nil()",
         "unknown",
@@ -908,24 +1041,4 @@ def test_guess_match_and_method_lookup_errors() -> None:
         match x as x { Nil -> Nil() }
         """,
         "not fresh",
-    )
-    compile_error(
-        BASE
-        + """
-        let *x = Nil();
-        let *r = x.*missing();
-        r
-        """,
-        "has no method 'missing'",
-    )
-    compile_error(
-        BASE
-        + """
-        object Box (*x) {
-          fn *m(*self) { return Nil() }
-        }
-        let *b = Box(Nil());
-        b.*m(Nil())
-        """,
-        "expects 0 arguments",
     )

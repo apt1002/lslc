@@ -26,9 +26,11 @@ Repository layout:
 ## Continuation calculus
 - [done] Remove invariant I1 and explore removing built-in clone above the
   heap; see `docs/continuations.md` and `agent-log.md`.
-- [todo] Restore indirect dispatch so a method or trait call such as a
-  source-level `clone` can proceed without a statically known receiver
-  symbol; see `docs/lambda-calculus.md` and `docs/compiler.md`.
+- [done] Restore indirect dispatch by selecting method symbols from the method
+  name, exact operand modes, and return mode, then dispatching on the
+  receiver's run-time object symbol at `jump m.self`; unmatched signatures
+  have no implementation cases and get stuck at run time; see
+  `docs/lambda-calculus.md` and `docs/compiler.md`.
 - [done] Define `jump <symbol>.<slot>` to annotate the active mutator and
   dispatch on the target symbol of the slot, with explicit `pivot` and explicit
   reverse-binding cleanup; see `docs/continuations.md`.

@@ -75,14 +75,19 @@ placed directly in the shape and a loan source mode gets lender `ret`. Since
 `ret` is the first slot and has mode `mutates`, `validate_shape` accepts every
 such loan slot.
 
-Every object-independent `(M, signature)` pair has exactly one method symbol.
-For each object `C` declaring a method with that signature, the compiler adds
+Every object-independent `(M, signature)` pair used by a declaration or call
+site has exactly one method symbol. For each object `C` declaring a method
+with that signature, the compiler adds
 
     case m.self is C { compiled method body }
 
 If two objects declare different signatures for the same source method name,
 they receive different method symbols. An object may not declare the same
-source method name twice.
+source method name twice. Because the call's operand modes and return prefix
+are explicit and no lender position belongs to the signature, a call site can
+compute its method symbol without knowing the receiver's object symbol. A
+signature with no declaration still has method-frame and return-frame shapes,
+but no implementation cases; jumping through it enters a stuck state.
 
 ### Compiler-generated control shapes
 
@@ -384,21 +389,22 @@ copying the receiver or its captures.
 ### Evaluation and frame selection
 
 For `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler evaluates
-`e₀` once without consuming it, requires a known object symbol `C`, and looks
-up `C`'s declaration of `M`. The call's explicit return mode must equal that
-declaration's return mode. The argument count must match that declaration, and
-the receiver must already have exactly the mode of the frame's `self` slot.
-The compiler then evaluates the arguments left to right without consuming,
-retaining all earlier values. Each argument must already have exactly the mode
-of its frame slot; passing a loan therefore uses an explicit `&`, `&*`, or `&$`
-expression at the call site. Method-call lowering never borrows an operand
-automatically. The frame symbol `m` is fixed before frame construction.
+`e₀` once without consuming it, then evaluates the arguments left to right
+without consuming, retaining all earlier values. No operand is automatically
+borrowed; passing a loan therefore uses an explicit `&`, `&*`, or `&$`
+expression at the call site. Method-call lowering does not inspect the
+receiver's symbol. Once all operands have been evaluated and are still live,
+the compiler reads their exact modes, forms the signature
+`(M, (self mode, argument modes...), return mode)` using the call's explicit
+return prefix, and looks up or registers its method target. The frame symbol
+`m` is fixed before frame construction.
 
 ### Constructing the return continuation and invocation frame
 
-Call setup is the largest composite lowering step. Its inputs are the selected
-method info, the evaluated receiver and arguments, and the current state. It
-first verifies that every operand is still live and has the required mode.
+Call setup is the largest composite lowering step. Its inputs are the method
+target selected from the call signature, the evaluated receiver and arguments,
+and the current state. It first verifies that every operand is still live and
+has the required mode.
 
 The call-frame slots are divided into two groups:
 
@@ -463,7 +469,9 @@ reverse binding, and emits
     jump m.self
 
 The method declaration compiled to `case m.self is C` is selected by the
-receiver's immutable object symbol. The receiver is not copied or replaced.
+receiver's immutable run-time object symbol. If no such case exists, the jump
+gets stuck before entering a method body. The receiver is not copied or
+replaced.
 
 ### Call-site return case
 
@@ -492,7 +500,8 @@ return continuation with `%Callk`, `out` inherits that annotation, and
 `%Callk` has a persistent leaf `retval` slot. The returned node keeps its
 identity and mode; only the `retval` binding is fresh in the resumed caller.
 Its symbol annotation is absent, so a caller needing the symbol must use
-`guess` or `match`.
+`guess` or `match`. A further method call needs no symbol, because its dispatch
+is performed by the method jump.
 
 ## Compiler implementation map
 
@@ -502,9 +511,10 @@ The reference implementation mirrors the design directly:
   `apply_op`, and `check_continuation_program`.
 - `src/lslc/checker.py` defines the source checker and compiler. Declaration
   construction is in `_build_declarations`; expression and term lowering are in
-  `_compile_term` and `_eval_expr`; call and return lowering are in
-  `_finish_call` and `_finish_method_return`, with direct `ret`-supported
-  frame-loan construction in `_finish_call`.
+  `_compile_term` and `_eval_expr`; signature-based method selection and call
+  lowering are in `_eval_method_call` and `_finish_call`; return lowering is in
+  `_finish_method_return`, with direct `ret`-supported frame-loan construction
+  in `_finish_call`.
 - `src/lslc/compiler.py` parses, calls `check_source`, and wraps the resulting
   continuation program in a `Compilation` object.
 
@@ -625,17 +635,18 @@ Lemma 2.
   call-site return case, not executed inline, so the command ends in the
   invocation jump.
 
-The only run-time decisions in these reductions are the `guess` checks and the
-case calls made by jumps; no other branch in a lowered command can get stuck
-after the source checker accepts it. ∎
+The only run-time symbol decisions in these reductions are the `guess` checks
+and the case lookups made by jumps; no other branch in a lowered command can
+get stuck after the source checker accepts it. ∎
 
 ### Lemma 4: call setup and return sites are well-moded
 
 For every compiled method call, (a) the invocation frame constructed in the
-call setup realizes the selected method symbol's shape, (b) the following
-`jump m.self` has a matching method case for the receiver symbol known at the
-source call, and (c) the call-site return case is accepted from `%Returnm` and
-resumes with the method's return mode.
+call setup realizes the method symbol selected from its call signature, (b)
+the following `jump m.self` either selects the case for the receiver's
+run-time object symbol or becomes stuck without changing the heap, and (c) the
+call-site return case is accepted from `%Returnm` and resumes with the
+method's return mode.
 
 **Proof.**
 
@@ -655,11 +666,14 @@ Thus the frame node has symbol `m` and realizes shape `m`. Pivoting into it
 changes the mutator but does not change its outgoing edges; dropping the
 `%Empty` reverse binding is valid because it is a leaf.
 
-**(b) Jump.** The source compiler selected `m` from the object name `C` that
-the receiver's known symbol establishes. By S4 that symbol is `C` at run time.
-The compiler generated `case m.self is C`, so the jump `m.self` selects it.
-The `self` slot has the receiver's declared mode and target identity; the jump
-does not copy or inspect captures.
+**(b) Jump.** The compiler computed `m` from the method name, operand modes,
+and return prefix, then constructed an invocation frame of shape `m` with its
+`self` slot holding the receiver's mode and target identity. At run time the
+jump observes the receiver's immutable symbol `C`. If some object `C` declared
+`M` with that signature, the compiler generated `case m.self is C`, and the
+jump selects it. Otherwise no case exists and the jump becomes stuck before
+any method-body operation. Dispatch copies no receiver and inspects no
+captures; either outcome preserves H1–H5 and every binding invariant.
 
 **(c) Return case.** The method return rule cleans up the invocation binding
 forest to exactly `ret` and `result`, with the result in the method's return
@@ -717,8 +731,8 @@ For any source program accepted by the checker, every source execution step is
 realized by a permitted continuation-calculus step (or finite composite of
 such steps), H1–H5 are preserved, no heap primitive precondition
 can fail during execution, and no accepted source run can get stuck except at
-an explicit source `guess` whose symbol assertion is false or a `match` with
-no case for the run-time discriminant.
+an explicit source `guess` whose symbol assertion is false or a jump with no
+case for the run-time selector symbol.
 
 **Proof.** By Theorem 1 the generated continuation program is accepted by the
 continuation loan checker, whose soundness theorem applies. The entry empty
@@ -729,10 +743,12 @@ operations that can get stuck at run time are `GuessOp` and a missing jump
 case. Source `guess` is the only source operation that introduces an
 unverified run-time symbol comparison; compiler-generated symbol recovery
 guesses are sound by S4 (they recover a previously observed immutable symbol),
-and method returns have a generated case at every call site. A `match` jump
-can be missing a case because the source checker does not require exhaustive
-matches. Every other target command is statically checked by Lemma 1 and the
-continuation loan checker, including all composite construction, drop,
+and method returns have a generated case at every call site. A method jump can
+be missing a case because the receiver may not implement the signature selected
+at the call site, and a `match` jump can be missing a case because the source
+checker does not require exhaustive matches. Both get stuck before any heap or
+binding mutation. Every other target command is statically checked by Lemma 1
+and the continuation loan checker, including all composite construction, drop,
 call setup, and return-swap steps. Hence all heap preconditions are met, and
 the heap and continuation invariants are preserved. ∎
 
@@ -741,18 +757,15 @@ the heap and continuation invariants are preserved. ∎
 The checker is sound for its accepted language, but it is deliberately
 incomplete and has explicit static restrictions:
 
-- **Known symbols are required for dispatch and shape-dependent operations.**
-  Method calls, slot selection, and `swap` reject an unannotated receiver
-  rather than adding a run-time shape guard. Construction, case matching, and
-  explicit `guess` are the ways to establish a symbol. A method call result is
-  deliberately unannotated until a caller uses `guess` or `match`. A future
-  indirect-dispatch mechanism is intended to lift this restriction for trait
-  or method calls such as `clone`, while slot selection and `swap` continue
-  to require known shapes. The restriction of method-signature loans to `ret`
-  removes lender positions from method symbols. The return mode and the exact
-  modes of the receiver and arguments are now explicit at the call site, so
-  indirect dispatch still needs only a way to dispatch on the receiver symbol
-  itself; it no longer needs to infer call-operand modes from that symbol.
+- **Known symbols are required for shape-dependent operations.** Slot
+  selection and `swap` reject an unannotated receiver rather than adding a
+  run-time shape guard. Construction, case matching, and explicit `guess` are
+  the ways to establish a symbol. Method calls do not require a known receiver
+  symbol: the method name, operand modes, and return prefix determine the
+  method symbol, and the method jump dispatches on the receiver's run-time
+  symbol. A method result remains deliberately unannotated; a caller needs
+  `guess` or `match` before shape-dependent capture access or `swap`, but not
+  before another method call.
 - **Method-signature loans are restricted to `ret`.** Every loan in a method
   signature must borrow directly from the return continuation; lenders such
   as `self` or another parameter are rejected. This keeps method symbols and
@@ -762,11 +775,14 @@ incomplete and has explicit static restrictions:
   a mutable loan operand must have no descendant loans. Temporary unbound loan
   operands are captured for the call and discarded on resumption; named caller
   loans are restored.
-- **No type checker or method overloading resolution.** The receiver's known
-  object symbol and source method name determine the declaration and method
-  symbol. Missing object methods are compile-time errors, while a missing match
-  arm or a wrong explicit guess is a run-time stuck state. Match exhaustiveness
-  and a richer method-resolution type system are future work.
+- **No static method-implementation checking or match exhaustiveness.** The
+  source method name, operand modes, and return prefix determine the method
+  symbol, while the receiver's run-time object symbol selects an implementation
+  case at the method jump. A wrong method name, arity, mode, or return prefix,
+  or a receiver that does not implement the selected signature, therefore
+  compiles to a missing case and gets stuck. A missing match arm and a wrong
+  explicit guess are also run-time stuck states. A richer type checker that
+  reports these statically is future work.
 - **No ground values, arithmetic, or general coroutine scheduling.** These are
   deferred to later levels. Returns are persistent-only, and call-local loans
   cannot escape a method return. `demote` exists in the continuation calculus

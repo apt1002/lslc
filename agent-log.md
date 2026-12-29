@@ -965,3 +965,28 @@
 - Updated `docs/lambda-calculus.md`, `docs/compiler.md`, and `plan.md`.
 - Validation: `python3 -m py_compile src/lslc/*.py`, `python3 -m pytest -q`
   (89 tests), and `git diff --check` pass.
+
+### Signature-selected dynamic method dispatch
+
+- Changed method-symbol selection to depend only on the source method name,
+  the ordered exact operand modes, and the explicit return mode. Call lowering
+  no longer consults the receiver's object symbol or a receiver-specific method
+  declaration.
+- Split call lowering around a `MethodTarget` shared by all declarations and
+  call sites with the same signature. Each object declaring that signature
+  still contributes `case m.self is C`; the method jump selects among those
+  cases using the receiver's run-time object symbol.
+- A signature with no matching declaration now receives method-frame and
+  return-frame shapes but no implementation cases. Wrong method names,
+  arities, operand modes, and return modes therefore compile to an unmatched
+  jump and get stuck at run time, consistently with treating them as future
+  type-checker errors rather than loan-safety errors.
+- Removed the receiver-object method lookup map. Shape-dependent slot access
+  and `swap` still require a known symbol, but a method result can be passed
+  directly to another method call without `guess` or `match`.
+- Updated the compiler and lambda-calculus specifications and added tests for
+  exact-mode signature selection, unmatched signatures, repeated calls on
+  unannotated results, shared dispatch cases across objects, and removal of
+  the receiver-symbol requirement.
+- Validation: `python3 -m py_compile src/lslc/*.py`, `python3 -m pytest -q`
+  (95 tests), and `git diff --check` pass.
