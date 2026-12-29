@@ -1012,6 +1012,12 @@ class SourceChecker:
                     f"{description}: object {symbol!r} has no method "
                     f"{expr.method!r}"
                 )
+            if expr.return_kind is not info.signature.return_mode:
+                raise self.fail(
+                    f"{description}: method {symbol}.{expr.method} returns "
+                    f"{info.signature.return_mode.value}, not "
+                    f"{expr.return_kind.value}"
+                )
             if len(expr.args) != len(info.decl.params):
                 raise self.fail(
                     f"{description}: method {symbol}.{expr.method} expects "

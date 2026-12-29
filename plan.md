@@ -70,6 +70,10 @@ Repository layout:
   calculus binders, method returns, loan expressions, and `$` sharing without
   changing continuation-calculus syntax; see `docs/lambda-calculus.md` and
   `agent-log.md`.
+- [done] Require lambda-calculus method calls to state their persistent return
+  mode as `receiver.*M(...)` or `receiver.$M(...)`, checked against the
+  selected method declaration; see `docs/lambda-calculus.md`,
+  `docs/compiler.md`, and `agent-log.md`.
 - [todo] Design a richer static type checker for method resolution, match
   exhaustiveness, inferred symbol facts, and deep cloneability; see
   `docs/lambda-calculus.md`.

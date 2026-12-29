@@ -82,6 +82,7 @@ class Construct(Expr):
 class MethodCall(Expr):
     receiver: Expr
     method: str
+    return_kind: ModeKind
     args: tuple[Expr, ...]
 
 

@@ -126,7 +126,7 @@ def test_swap_forms_and_displaced_value() -> None:
         }
         let *i = Inner(Nil());
         let *o = Outer(i);
-        let *r = o.bump();
+        let *r = o.*bump();
         r
         """
     )
@@ -182,7 +182,7 @@ def test_match_forms_preserve_identity_and_paths() -> None:
           }
         }
         let *b = Box(Box(Nil()));
-        let *d = b.choose();
+        let *d = b.*choose();
         match d as v {
           Box -> let &y from v = &v;
                  drop y;
@@ -220,15 +220,15 @@ def test_method_calls_returns_and_dispatch() -> None:
             return Nil()
           }
           fn *rec(&*self) {
-            return self.id()
+            return self.*id()
           }
         }
         let *b = Box(Nil());
         let &q from b = &b;
         drop q;
-        let *r = b.rec();
+        let *r = b.*rec();
         match r as v {
-          Box -> v.id();
+          Box -> v.*id();
           Nil -> Nil()
         }
         """
@@ -247,8 +247,8 @@ def test_method_calls_returns_and_dispatch() -> None:
         }
         let *b = Box();
         let $s = fix b;
-        let $a = s.make();
-        let $c = s.make();
+        let $a = s.$make();
+        let $c = s.$make();
         c
         """
     )
@@ -265,11 +265,42 @@ def test_method_calls_returns_and_dispatch() -> None:
           }
         }
         let *b = Box();
-        let *r = b.make();
-        let $s = b.shared();
+        let *r = b.*make();
+        let $s = b.$shared();
         drop r;
         s
         """
+    )
+
+
+def test_method_call_return_mode_must_match_declaration() -> None:
+    compile_error(
+        BASE
+        + """
+        object Box (*x) {
+          fn *m(&*self) {
+            return Nil()
+          }
+        }
+        let *b = Box(Nil());
+        let $r = b.$m();
+        r
+        """,
+        "method Box.m returns mutates, not shares",
+    )
+    compile_error(
+        BASE
+        + """
+        object Box (*x) {
+          fn $m(&*self) {
+            return fix Nil()
+          }
+        }
+        let *b = Box(Nil());
+        let *r = b.*m();
+        r
+        """,
+        "method Box.m returns shares, not mutates",
     )
 
 
@@ -289,8 +320,8 @@ def test_same_method_name_with_distinct_signatures_uses_distinct_symbols() -> No
         }
         let *a = A();
         let *b = B();
-        let *r = b.m(Nil());
-        let *s = a.m();
+        let *r = b.*m(Nil());
+        let *s = a.*m();
         drop r;
         s
         """
@@ -312,7 +343,7 @@ def test_parameter_forwarding_and_move_semantics() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-        let *r = b.take(c);
+        let *r = b.*take(c);
         r
         """
     )
@@ -327,7 +358,7 @@ def test_parameter_forwarding_and_move_semantics() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-        let *r = b.m(c);
+        let *r = b.*m(c);
         r
         """
     )
@@ -343,7 +374,7 @@ def test_parameter_forwarding_and_move_semantics() -> None:
         }
         let *bx = Box(Nil());
         let &q from bx = &bx;
-        let *r = bx.use(q, q);
+        let *r = bx.*use(q, q);
         bx
         """
     )
@@ -366,7 +397,7 @@ def test_direct_return_supported_loan_reconstruction() -> None:
         let &*q1 from box = &*box.f;
         let &*q2 from q1 = &*q1;
         let *driver = Driver();
-        let *r = driver.use(q2);
+        let *r = driver.*use(q2);
         r
         """
     )
@@ -383,7 +414,7 @@ def test_direct_return_supported_loan_reconstruction() -> None:
         let *bx = Box(Nil(), Nil());
         let &q1 from bx = &bx;
         let &q2 from q1 = &q1;
-        let *r = bx.use(q1, q2);
+        let *r = bx.*use(q1, q2);
         bx
         """
     )
@@ -400,7 +431,7 @@ def test_direct_return_supported_loan_reconstruction() -> None:
         let *s0 = S(inner);
         let $s = fix s0;
         let &$q from s = &$s;
-        let $r = s.m(q);
+        let $r = s.$m(q);
         r
         """
     )
@@ -421,7 +452,7 @@ def test_method_result_symbol_requires_guess_or_match() -> None:
     compile_error(
         prefix
         + """
-        let *r = b.wrap().id();
+        let *r = b.*wrap().*id();
         r
         """,
         "receiver symbol must be known before call",
@@ -429,17 +460,17 @@ def test_method_result_symbol_requires_guess_or_match() -> None:
     compile_ok(
         prefix
         + """
-        let *r = b.wrap();
+        let *r = b.*wrap();
         guess r is Box;
-        let *z = r.id();
+        let *z = r.*id();
         z
         """
     )
     compile_ok(
         prefix
         + """
-        match b.wrap() as v {
-          Box -> v.id();
+        match b.*wrap() as v {
+          Box -> v.*id();
           Nil -> Nil()
         }
         """
@@ -521,7 +552,7 @@ def test_affine_liveness_and_operand_consumption_errors() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-        let *r = b.use(c.eat(b));
+        let *r = b.*use(c.*eat(b));
         r
         """,
         "operand 0 was consumed",
@@ -540,7 +571,7 @@ def test_affine_liveness_and_operand_consumption_errors() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-        let *r = Pair(b, c.eat(b));
+        let *r = Pair(b, c.*eat(b));
         r
         """,
         "argument 0 was consumed",
@@ -557,7 +588,7 @@ def test_affine_liveness_and_operand_consumption_errors() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-        let *old = swap b at f with c.eat(b);
+        let *old = swap b at f with c.*eat(b);
         old
         """,
         "persistent call operands do not form a disjoint union of whole trees",
@@ -656,7 +687,7 @@ def test_return_errors_and_user_defined_clone() -> None:
           }
         }
         let *b = Box(Nil());
-        let *c = b.clone();
+        let *c = b.*clone();
         c
         """
     )
@@ -751,7 +782,7 @@ def test_call_and_return_supported_overlap_errors() -> None:
         }
         let *b = Box(Nil());
         let &q from b = &b;
-        let *r = b.m();
+        let *r = b.*m();
         r
         """,
         "mutable return-supported loan overlaps existing loans",
@@ -767,7 +798,7 @@ def test_call_and_return_supported_overlap_errors() -> None:
         }
         let *b = Box(Nil());
         let *c = Box(Nil());
-        let *r = b.m(c);
+        let *r = b.*m(c);
         r
         """,
         "multiple return-supported frame loans",
@@ -786,7 +817,7 @@ def test_call_and_return_supported_overlap_errors() -> None:
         let *t = Take(Nil());
         let *data = Box(Nil());
         let &part from data = &data;
-        let *r = t.take(data, part);
+        let *r = t.*take(data, part);
         r
         """,
         "do not form a disjoint union of whole trees",
@@ -801,7 +832,7 @@ def test_call_and_return_supported_overlap_errors() -> None:
           }
         }
         let *b = Box(Nil());
-        let *r = b.m(b);
+        let *r = b.*m(b);
         r
         """,
         "return loan 'arg0' overlaps a persistent call operand",
@@ -854,7 +885,7 @@ def test_guess_match_and_method_lookup_errors() -> None:
         BASE
         + """
         let *x = Nil();
-        let *r = x.missing();
+        let *r = x.*missing();
         r
         """,
         "has no method 'missing'",
@@ -866,7 +897,7 @@ def test_guess_match_and_method_lookup_errors() -> None:
           fn *m(*self) { return Nil() }
         }
         let *b = Box(Nil());
-        b.m(Nil())
+        b.*m(Nil())
         """,
         "expects 0 arguments",
     )

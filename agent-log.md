@@ -934,3 +934,14 @@
   compiler specifications, the embedded continuation examples in the lambda
   calculus document, and the temporary-local sigil regression test so that
   `$` is not rejected when it legitimately denotes sharing.
+
+### Explicit return mode in method calls
+
+- Added `return_kind` to `MethodCall`. A lambda-calculus method call now has
+  the form `receiver.*M(...)` or `receiver.$M(...)`; bare `receiver.M(...)`
+  and loan-mode prefixes are parse errors.
+- The source checker compares the call's return prefix with the selected
+  method declaration's return mode and rejects mismatches before lowering.
+- Updated all source examples, tests, and the lambda-calculus and compiler
+  specifications. The remaining indirect-dispatch gap is the call-site
+  argument modes, since the return mode is now explicit at the call.

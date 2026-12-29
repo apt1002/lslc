@@ -99,7 +99,7 @@ def test_parse_prefix_and_postfix_expressions() -> None:
         """
         let *a = fix Box(Nil());
         let $b = $&$a;
-        let *c = a.f.g(&a).h;
+        let *c = a.f.*g(&a).h;
         drop a.g;
         drop c;
         c
@@ -125,6 +125,7 @@ def test_parse_prefix_and_postfix_expressions() -> None:
     assert isinstance(call, MethodCall)
     assert isinstance(call.receiver, SlotAccess)
     assert isinstance(call.receiver.receiver, Var)
+    assert call.return_kind is ModeKind.MUTATES
     assert len(call.args) == 1
     assert isinstance(call.args[0], Borrow)
     assert isinstance(third.body, DropThen)
@@ -214,7 +215,7 @@ def test_clone_is_an_ordinary_method_name() -> None:
         object C (*x) {
             fn *clone(&*self) { C(self.x) }
         }
-        C(Nil()).clone()
+        C(Nil()).*clone()
         """
     )
     method = program.objects[0].methods[0]
@@ -223,6 +224,27 @@ def test_clone_is_an_ordinary_method_name() -> None:
     assert isinstance(term, ExprTerm)
     assert isinstance(term.expr, MethodCall)
     assert term.expr.method == "clone"
+    assert term.expr.return_kind is ModeKind.MUTATES
+
+
+def test_parse_method_call_return_prefixes() -> None:
+    program = parse(
+        """
+        let *a = Nil().*make();
+        let $b = Nil().$shared();
+        a
+        """
+    )
+    first = program.term
+    assert isinstance(first, Let)
+    first_call = first.expr
+    assert isinstance(first_call, MethodCall)
+    assert first_call.return_kind is ModeKind.MUTATES
+    second = first.body
+    assert isinstance(second, Let)
+    second_call = second.expr
+    assert isinstance(second_call, MethodCall)
+    assert second_call.return_kind is ModeKind.SHARES
 
 
 @pytest.mark.parametrize(
@@ -235,6 +257,14 @@ def test_clone_is_an_ordinary_method_name() -> None:
             "method return mode must be persistent",
         ),
         ("object C () { fn M(*self) { Nil() } }", "expected a mode prefix"),
+        (
+            "object C () { } Nil().m()",
+            "method call requires a return mode prefix",
+        ),
+        (
+            "object C () { } Nil().&m()",
+            "method call return mode must be persistent",
+        ),
         ("object C () { } &", "expected an expression"),
         ("object C () { } *x", "expected an expression"),
         ("let x : mutates = Nil(); x", "expected a mode prefix"),

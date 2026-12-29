@@ -358,11 +358,22 @@ class Parser:
     def parse_postfix(self) -> Expr:
         expr = self.parse_primary()
         while self.accept_text("."):
-            name = self.expect_ident()
-            if self.accept_text("("):
+            if self.current.text in _MODE_PREFIXES:
+                return_kind = self.parse_mode_prefix()
+                if not return_kind.is_persistent:
+                    raise self.error(
+                        "method call return mode must be persistent"
+                    )
+                name = self.expect_ident()
+                self.expect_text("(")
                 args = self.parse_arg_list_after_open()
-                expr = MethodCall(expr, name, args)
+                expr = MethodCall(expr, name, return_kind, args)
             else:
+                name = self.expect_ident()
+                if self.peek_text("("):
+                    raise self.error(
+                        "method call requires a return mode prefix"
+                    )
                 expr = SlotAccess(expr, name)
         return expr
 

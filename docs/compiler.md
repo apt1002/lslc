@@ -382,16 +382,16 @@ copying the receiver or its captures.
 
 ### Evaluation and frame selection
 
-For `e₀.M(e₁, ..., eₙ)`, the compiler evaluates `e₀` once without
-consuming it, requires a known object symbol `C`, and looks up `C`'s
-declaration of `M`.
-The argument count must match that declaration, and the receiver value must
-be able to supply the frame's `self` slot mode (exact mode, or an allowed
-automatic borrow when the slot is a loan). It then evaluates the arguments
-left to right without consuming, retaining all earlier values. Each argument
-must be able to supply its frame slot mode; a loan slot permits an automatic
-borrow of a persistent value. The frame symbol `m` is fixed before frame
-construction.
+For `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler evaluates
+`e₀` once without consuming it, requires a known object symbol `C`, and looks
+up `C`'s declaration of `M`. The call's explicit return mode must equal that
+declaration's return mode. The argument count must match that declaration, and
+the receiver value must be able to supply the frame's `self` slot mode (exact
+mode, or an allowed automatic borrow when the slot is a loan). It then
+evaluates the arguments left to right without consuming, retaining all earlier
+values. Each argument must be able to supply its frame slot mode; a loan slot
+permits an automatic borrow of a persistent value. The frame symbol `m` is
+fixed before frame construction.
 
 ### Constructing the return continuation and invocation frame
 
@@ -747,8 +747,8 @@ incomplete and has explicit static restrictions:
   or method calls such as `clone`, while slot selection and `swap` continue
   to require known shapes. The restriction of method-signature loans to `ret`
   removes lender positions from method symbols; indirect dispatch still needs
-  a way to establish the call-site modes and return mode without the receiver
-  symbol.
+  a way to establish the call-site argument modes without the receiver symbol.
+  The return mode is already explicit in the call syntax.
 - **Method-signature loans are restricted to `ret`.** Every loan in a method
   signature must borrow directly from the return continuation; lenders such
   as `self` or another parameter are rejected. This keeps method symbols and
