@@ -41,37 +41,35 @@ def test_minimal_program_and_compiler_artifacts() -> None:
     assert compilation.source.objects[0].name == "Nil"
 
 
-def test_borrow_copy_reborrow_clone_and_drop_forms() -> None:
+def test_borrow_copy_reborrow_and_drop_forms() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Nil());
         let q : borrows from b = borrow borrows from b;
         let q2 : borrows from b = q;
-        let c1 : mutates = clone q;
-        let c2 : mutates = clone q2;
         let q3 : borrows from q = borrow borrows from q;
         drop q3;
-        c2
+        b
         """
     )
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Nil());
         let p : borrows from b = borrow borrows from b;
         let q : borrows from p = borrow borrows from p;
         drop p;
-        let c : mutates = clone q;
-        c
+        let q2 : borrows from b = q;
+        b
         """
     )
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Nil());
         drop b.x;
         Nil()
@@ -80,7 +78,7 @@ def test_borrow_copy_reborrow_clone_and_drop_forms() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Nil());
         let q : borrows from b = borrow borrows from b;
         drop q;
@@ -90,11 +88,11 @@ def test_borrow_copy_reborrow_clone_and_drop_forms() -> None:
     )
 
 
-def test_fix_share_and_shared_clone() -> None:
+def test_fix_and_share() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Nil());
         let s : shares = fix b;
         let q : borrows+shares from s = borrow borrows+shares from s;
@@ -102,8 +100,8 @@ def test_fix_share_and_shared_clone() -> None:
         drop q;
         drop s;
         let r : borrows from s2 = borrow borrows from s2;
-        let c : mutates = clone r;
-        c
+        drop r;
+        s2
         """
     )
 
@@ -112,9 +110,9 @@ def test_swap_forms_and_displaced_value() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Inner (g : mutates [cloneable]) { }
-        object Outer (f : mutates [cloneable]) {
-          fn bump(self : borrows+mutates) : mutates [cloneable] {
+        object Inner (g : mutates) { }
+        object Outer (f : mutates) {
+          fn bump(self : borrows+mutates) : mutates {
             let y : borrows+mutates from self = borrow borrows+mutates from self.f;
             guess y is Inner;
             let old : mutates = swap y at g with Nil();
@@ -131,7 +129,7 @@ def test_swap_forms_and_displaced_value() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Inner (g : mutates [cloneable]) { }
+        object Inner (g : mutates) { }
         let i : mutates = Inner(Nil());
         let old : mutates = swap i at g with Nil();
         drop old;
@@ -141,8 +139,8 @@ def test_swap_forms_and_displaced_value() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Inner (g : mutates [cloneable]) { }
-        object Holder (h : shares [cloneable]) { }
+        object Inner (g : mutates) { }
+        object Holder (h : shares) { }
         let inner : shares = fix Inner(Nil());
         let h : mutates = Holder(inner);
         let old : shares = swap h at h with fix Nil();
@@ -157,11 +155,13 @@ def test_match_forms_preserve_identity_and_paths() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Nil());
         let q : borrows from b = borrow borrows from b;
         match q as v {
-          Box -> let y : borrows from v = borrow borrows from v; clone y;
+          Box -> let y : borrows from v = borrow borrows from v;
+                 drop y;
+                 Nil();
           Nil -> Nil()
         }
         """
@@ -169,13 +169,10 @@ def test_match_forms_preserve_identity_and_paths() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Box (x : mutates [cloneable]) {
-          fn id(self : borrows+mutates) : mutates [cloneable] {
-            return clone self.x
-          }
-          fn choose(self : borrows+mutates) : mutates [cloneable] {
-            match clone self.x as v {
-              Box -> return clone v.x;
+        object Box (x : mutates) {
+          fn choose(self : borrows+mutates) : mutates {
+            match self.x as v {
+              Box -> return Nil();
               Nil -> return Nil()
             }
           }
@@ -183,7 +180,9 @@ def test_match_forms_preserve_identity_and_paths() -> None:
         let b : mutates = Box(Box(Nil()));
         let d : mutates = b.choose();
         match d as v {
-          Box -> clone v.x;
+          Box -> let y : borrows from v = borrow borrows from v;
+                 drop y;
+                 Nil();
           Nil -> Nil()
         }
         """
@@ -191,12 +190,14 @@ def test_match_forms_preserve_identity_and_paths() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Box (x : mutates [cloneable]) { }
+        object Box (x : mutates) { }
         let b : mutates = Box(Box(Nil()));
         let q : borrows from b = borrow borrows from b;
-        match clone q.x as v {
-          Box -> match clone v.x as w {
-            Box -> clone w.x;
+        match q.x as v {
+          Box -> match v.x as w {
+            Box -> let z : borrows from w = borrow borrows from w;
+                   drop z;
+                   Nil();
             Nil -> Nil()
           };
           Nil -> Nil()
@@ -210,11 +211,11 @@ def test_method_calls_returns_and_dispatch() -> None:
     compilation = compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
-          fn id(self : borrows+mutates) : mutates [cloneable] {
-            return clone self.x
+        object Box (x : mutates) {
+          fn id(self : borrows+mutates) : mutates {
+            return Nil()
           }
-          fn rec(self : borrows+mutates) : mutates [cloneable] {
+          fn rec(self : borrows+mutates) : mutates {
             return self.id()
           }
         }
@@ -236,7 +237,7 @@ def test_method_calls_returns_and_dispatch() -> None:
         BASE
         + """
         object Box () {
-          fn make(self : borrows+shares [cloneable]) : shares [cloneable] {
+          fn make(self : borrows+shares) : shares {
             return share borrow borrows+shares from self
           }
         }
@@ -299,9 +300,9 @@ def test_parameter_forwarding_and_move_semantics() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn take(self : borrows+mutates,
-                  other : mutates [cloneable]) : mutates [cloneable] {
+                  other : mutates) : mutates {
             return other
           }
         }
@@ -314,9 +315,9 @@ def test_parameter_forwarding_and_move_semantics() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn m(self : mutates,
-               p : borrows from self) : mutates [cloneable] {
+               p : borrows from self) : mutates {
             return Nil()
           }
         }
@@ -328,10 +329,10 @@ def test_parameter_forwarding_and_move_semantics() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn use(self : borrows+mutates,
                  x : borrows from self,
-                 y : borrows from self) : mutates [cloneable] {
+                 y : borrows from self) : mutates {
             return Nil()
           }
         }
@@ -347,16 +348,16 @@ def test_return_supported_reconstruction_paths() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable]; other : mutates [cloneable]) {
+        object Box (f : mutates; other : mutates) {
           fn use(self : borrows+mutates,
-                 target : borrows+mutates from self) : mutates [cloneable] {
+                 target : borrows+mutates from self) : mutates {
             let y : borrows+mutates from target = borrow borrows+mutates from target;
             drop y;
             return Nil()
           }
         }
-        object Driver (root : mutates [cloneable]) {
-          fn go(self : borrows+mutates) : mutates [cloneable] {
+        object Driver (root : mutates) {
+          fn go(self : borrows+mutates) : mutates {
             let r : borrows+mutates from self = borrow borrows+mutates from self;
             let box : borrows+mutates from r = borrow borrows+mutates from r.root;
             guess box is Box;
@@ -373,10 +374,10 @@ def test_return_supported_reconstruction_paths() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Box (a : mutates [cloneable]; b : mutates [cloneable]) {
+        object Box (a : mutates; b : mutates) {
           fn use(self : borrows+mutates,
                  x : borrows from self,
-                 y : borrows from self) : mutates [cloneable] {
+                 y : borrows from self) : mutates {
             return Nil()
           }
         }
@@ -390,9 +391,9 @@ def test_return_supported_reconstruction_paths() -> None:
     compile_ok(
         """
         object Nil () { }
-        object S (f : shares [cloneable]) {
-          fn m(self : borrows+shares [cloneable],
-               other : borrows+shares from self [cloneable]) : shares [cloneable] {
+        object S (f : shares) {
+          fn m(self : borrows+shares,
+               other : borrows+shares from self) : shares {
             return share other
           }
         }
@@ -407,10 +408,10 @@ def test_return_supported_reconstruction_paths() -> None:
     compile_ok(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn m(self : borrows+mutates,
                a : borrows+mutates from self,
-               b : borrows+mutates from a) : mutates [cloneable] {
+               b : borrows+mutates from a) : mutates {
             return Nil()
           }
         }
@@ -425,12 +426,12 @@ def test_return_supported_reconstruction_paths() -> None:
 
 def test_method_result_symbol_requires_guess_or_match() -> None:
     prefix = BASE + """
-        object Box (x : mutates [cloneable]) {
-          fn id(self : borrows+mutates) : mutates [cloneable] {
-            return clone self.x
+        object Box (x : mutates) {
+          fn id(self : borrows+mutates) : mutates {
+            return Nil()
           }
-          fn wrap(self : borrows+mutates [cloneable]) : mutates [cloneable] {
-            return clone self
+          fn wrap(self : mutates) : mutates {
+            return self
           }
         }
         let b : mutates = Box(Nil());
@@ -525,14 +526,14 @@ def test_affine_liveness_and_operand_consumption_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn eat(self : borrows+mutates,
-                 other : mutates [cloneable]) : mutates [cloneable] {
+                 other : mutates) : mutates {
             drop other;
             return Nil()
           }
           fn use(self : borrows+mutates,
-                 other : mutates [cloneable]) : mutates [cloneable] {
+                 other : mutates) : mutates {
             return other
           }
         }
@@ -546,11 +547,11 @@ def test_affine_liveness_and_operand_consumption_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Pair (a : mutates [cloneable];
-                     b : mutates [cloneable]) { }
-        object Box (x : mutates [cloneable]) {
+        object Pair (a : mutates;
+                     b : mutates) { }
+        object Box (x : mutates) {
           fn eat(self : borrows+mutates,
-                 other : mutates [cloneable]) : mutates [cloneable] {
+                 other : mutates) : mutates {
             drop other;
             return Nil()
           }
@@ -565,9 +566,9 @@ def test_affine_liveness_and_operand_consumption_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable]) {
+        object Box (f : mutates) {
           fn eat(self : borrows+mutates,
-                 other : mutates [cloneable]) : mutates [cloneable] {
+                 other : mutates) : mutates {
             drop other;
             return Nil()
           }
@@ -595,8 +596,8 @@ def test_loan_mode_and_lender_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Wrap (base : mutates [cloneable];
-                     part : borrows from base [cloneable]) { }
+        object Wrap (base : mutates;
+                     part : borrows from base) { }
         let base : mutates = Nil();
         let w : mutates = Wrap(base, Nil());
         w
@@ -635,47 +636,7 @@ def test_loan_mode_and_lender_errors() -> None:
     )
 
 
-def test_cloneability_and_return_errors() -> None:
-    compile_error(
-        BASE
-        + "object Box (x : mutates) { }"
-        + " let b : mutates = Box(Nil());"
-        + " let s : shares = fix b;"
-        + " let q : borrows from s = borrow borrows from s;"
-        + " clone q",
-        "must be flagged cloneable",
-    )
-    compile_ok(
-        BASE
-        + "object Box () { }"
-        + " let b : mutates = Box();"
-        + " let s : shares = fix b;"
-        + " let q : borrows from s = borrow borrows from s;"
-        + " clone q"
-    )
-    compile_error(
-        BASE
-        + "object Box (x : mutates) { }"
-        + " let b : mutates = Box(Nil());"
-        + " let q : borrows from b = borrow borrows from b;"
-        + " clone q",
-        "must be flagged cloneable",
-    )
-    compile_error(
-        """
-        object Nil () { }
-        object Unflag (x : mutates) { }
-        object Box (x : mutates [cloneable]) {
-          fn make(self : borrows+mutates) : mutates [cloneable] {
-            return Unflag(Nil())
-          }
-        }
-        let b : mutates = Box(Nil());
-        let r : mutates = b.make();
-        r
-        """,
-        "cloneable method return requires",
-    )
+def test_return_errors_and_user_defined_clone() -> None:
     compile_error(
         BASE
         + """
@@ -704,43 +665,24 @@ def test_cloneability_and_return_errors() -> None:
         fix b
         """
     )
-    compile_error(
-        """
-        object Nil () { }
-        object Unflag (x : mutates) { }
-        object Box () {
-          fn make(self : mutates) : mutates {
-            return Unflag(Nil())
-          }
-        }
-        let b : mutates = Box();
-        let r : mutates = b.make();
-        let q : borrows from r = borrow borrows from r;
-        clone q
-        """,
-        "must be flagged cloneable",
-    )
     compile_ok(
         """
         object Nil () { }
-        object Val (x : mutates [cloneable]) { }
-        object Box () {
-          fn make(self : mutates) : mutates [cloneable] {
-            return Val(Nil())
+        object Box (x : mutates) {
+          fn clone(self : borrows+mutates) : mutates {
+            return Nil()
           }
         }
-        let b : mutates = Box();
-        let r : mutates = b.make();
-        let q : borrows from r = borrow borrows from r;
-        let c : mutates = clone q;
+        let b : mutates = Box(Nil());
+        let c : mutates = b.clone();
         c
         """
     )
     compile_ok(
         """
         object Nil () { }
-        object Inner (x : mutates [cloneable]) { }
-        object Bad (f : mutates [cloneable];
+        object Inner (x : mutates) { }
+        object Bad (f : mutates;
                     g : borrows+mutates from f) { }
         let x : mutates = Inner(Nil());
         let g : borrows+mutates from x = borrow borrows+mutates from x;
@@ -754,7 +696,7 @@ def test_swap_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable];
+        object Box (f : mutates;
                     g : borrows from f) { }
         let f : mutates = Nil();
         let g : borrows from f = borrow borrows from f;
@@ -766,7 +708,7 @@ def test_swap_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (base : mutates [cloneable];
+        object Box (base : mutates;
                     loan : borrows from base) { }
         let base : mutates = Nil();
         let loan : borrows from base = borrow borrows from base;
@@ -778,7 +720,7 @@ def test_swap_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable]) { }
+        object Box (f : mutates) { }
         let b : mutates = Box(Nil());
         let x : mutates = Nil();
         let q : borrows from x = borrow borrows from x;
@@ -789,7 +731,7 @@ def test_swap_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable]) { }
+        object Box (f : mutates) { }
         let b : mutates = Box(Nil());
         swap b at missing with Nil()
         """,
@@ -798,7 +740,7 @@ def test_swap_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable]) { }
+        object Box (f : mutates) { }
         let b : shares = fix Box(Nil());
         swap b at f with Nil()
         """,
@@ -807,7 +749,7 @@ def test_swap_errors() -> None:
     compile_error(
         """
         object Nil () { }
-        object Box (f : mutates [cloneable]) { }
+        object Box (f : mutates) { }
         let b : mutates = Box(Nil());
         guess b is Box;
         swap b at f with Nil()
@@ -820,8 +762,8 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
-          fn m(self : borrows+mutates) : mutates [cloneable] {
+        object Box (x : mutates) {
+          fn m(self : borrows+mutates) : mutates {
             return Nil()
           }
         }
@@ -835,9 +777,9 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn m(self : borrows+mutates,
-               p : borrows+mutates) : mutates [cloneable] {
+               p : borrows+mutates) : mutates {
             return Nil()
           }
         }
@@ -851,10 +793,10 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn m(self : borrows+mutates,
                a : borrows+mutates from self,
-               b : borrows+mutates from self) : mutates [cloneable] {
+               b : borrows+mutates from self) : mutates {
             return Nil()
           }
         }
@@ -868,12 +810,12 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) { }
-        object Take (y : mutates [cloneable]) {
+        object Box (x : mutates) { }
+        object Take (y : mutates) {
           fn take(self : borrows+mutates,
-                  data : mutates [cloneable],
-                  part : borrows from data [cloneable]) : mutates [cloneable] {
-            return clone part
+                  data : mutates,
+                  part : borrows from data) : mutates {
+            return Nil()
           }
         }
         let t : mutates = Take(Nil());
@@ -888,15 +830,15 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn inner(self : borrows+mutates,
                    a : borrows+mutates from self,
-                   b : borrows+mutates from a) : mutates [cloneable] {
+                   b : borrows+mutates from a) : mutates {
             return Nil()
           }
           fn outer(self : borrows+mutates,
                    a : borrows+mutates from self,
-                   b : borrows+mutates from a) : mutates [cloneable] {
+                   b : borrows+mutates from a) : mutates {
             return self.inner(a, b)
           }
         }
@@ -911,10 +853,10 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
+        object Box (x : mutates) {
           fn m(self : mutates,
                a : borrows from self,
-               b : borrows from self) : mutates [cloneable] {
+               b : borrows from self) : mutates {
             return Nil()
           }
         }
@@ -980,8 +922,8 @@ def test_guess_match_and_method_lookup_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates [cloneable]) {
-          fn m(self : mutates) : mutates [cloneable] { return Nil() }
+        object Box (x : mutates) {
+          fn m(self : mutates) : mutates { return Nil() }
         }
         let b : mutates = Box(Nil());
         b.m(Nil())

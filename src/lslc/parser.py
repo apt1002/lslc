@@ -6,7 +6,6 @@ from .model import (
     Arm,
     Borrow,
     CaptureDecl,
-    Clone,
     Construct,
     DropThen,
     Expr,
@@ -54,7 +53,6 @@ _RESERVED = {
     "as",
     "guess",
     "is",
-    "clone",
     "drop",
     "fix",
     "share",
@@ -64,7 +62,6 @@ _RESERVED = {
     "with",
     "from",
     "self",
-    "cloneable",
 }
 
 
@@ -206,13 +203,6 @@ class Parser:
             f"loan mode {kind.value!r} requires a 'from <lender>' clause"
         )
 
-    def parse_optional_cloneable(self) -> bool:
-        if not self.accept_text("["):
-            return False
-        self.expect_word("cloneable")
-        self.expect_text("]")
-        return True
-
     def parse_program(self) -> Program:
         objects: list[ObjectDecl] = []
         while self.peek_text("object"):
@@ -233,8 +223,7 @@ class Parser:
                 capture_name = self.expect_ident()
                 self.expect_text(":")
                 mode = self.parse_mode(allow_omitted_lender=False)
-                marker = self.parse_optional_cloneable()
-                captures.append(CaptureDecl(capture_name, mode, marker))
+                captures.append(CaptureDecl(capture_name, mode))
                 if not self.accept_text(";"):
                     break
                 if self.peek_text(")"):
@@ -254,7 +243,6 @@ class Parser:
         self.expect_word("self")
         self.expect_text(":")
         self_mode = self.parse_mode(allow_omitted_lender=True)
-        self_marker = self.parse_optional_cloneable()
         params: list[ParamDecl] = []
         while self.accept_text(","):
             if self.peek_text(")"):
@@ -262,14 +250,12 @@ class Parser:
             param_name = self.expect_ident()
             self.expect_text(":")
             mode = self.parse_mode(allow_omitted_lender=True)
-            marker = self.parse_optional_cloneable()
-            params.append(ParamDecl(param_name, mode, marker))
+            params.append(ParamDecl(param_name, mode))
         self.expect_text(")")
         self.expect_text(":")
         return_mode = self.parse_mode(allow_omitted_lender=False)
         if not return_mode.is_persistent:
             raise self.error("method return mode must be persistent")
-        return_marker = self.parse_optional_cloneable()
         self.expect_text("{")
         body = self.parse_term()
         self.expect_text("}")
@@ -277,9 +263,8 @@ class Parser:
             name,
             self_mode,
             tuple(params),
-            ReturnDecl(return_mode, return_marker),
+            ReturnDecl(return_mode),
             body,
-            self_marker,
         )
 
     def parse_term(self) -> Term:
@@ -330,9 +315,6 @@ class Parser:
         return ExprTerm(self.parse_expr())
 
     def parse_expr(self) -> Expr:
-        if self.peek_text("clone"):
-            self.expect_word("clone")
-            return Clone(self.parse_expr())
         if self.peek_text("fix"):
             self.expect_word("fix")
             return Fix(self.parse_expr())

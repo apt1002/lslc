@@ -20,9 +20,8 @@ Repository layout:
   heap primitives; see `docs/clone-drop.md`.
 
 ## Continuation calculus
-- [done] Decouple cloneability from sharing modes, remove invariant I1, and
-  make `fix` preserve rather than require the cloneability flag; see
-  `docs/continuations.md`.
+- [done] Remove invariant I1 and explore removing built-in clone above the
+  heap; see `docs/continuations.md` and `agent-log.md`.
 - [done] Define `jump <symbol>.<slot>` to annotate the active mutator and
   dispatch on the target symbol of the slot, with explicit `pivot` and explicit
   reverse-binding cleanup; see `docs/continuations.md`.
@@ -45,9 +44,9 @@ Repository layout:
   scheduling built on `pivot`; see `docs/continuations.md`.
 
 ## Lambda calculus
-- [done] Add an optional `[cloneable]` return flag and propagate it through
-  method symbols, return continuations, and the source checker; see
-  `docs/lambda-calculus.md`.
+- [done] Remove built-in clone and cloneability annotations from the source
+  language; higher levels provide cloning through ordinary methods or a
+  `Clone` trait; see `docs/lambda-calculus.md` and `agent-log.md`.
 - [done] Specify source mode checking, generated continuation shapes and
   symbols, CPS lowering, left-to-right effect sequencing, slot swaps, and the
   method-call/return protocol; see `docs/compiler.md`.

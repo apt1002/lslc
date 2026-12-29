@@ -6,7 +6,6 @@ import pytest
 
 from lslc.model import (
     Borrow,
-    Clone,
     Construct,
     DropThen,
     ExprTerm,
@@ -34,19 +33,19 @@ def test_parse_complete_object_and_term_forms() -> None:
         """
         // A comment is ignored by the lexer.
         object C (
-            a : mutates [cloneable];
+            a : mutates;
             b : borrows from a
         ) {
             fn M (
-                self : borrows [cloneable],
-                x : mutates [cloneable],
+                self : borrows,
+                x : mutates,
                 y : borrows from self,
-            ) : shares [cloneable] {
+            ) : shares {
                 let q : borrows from self = borrow borrows from self;
                 drop q;
                 guess x is C;
                 match y as z {
-                    C -> return clone self;
+                    C -> return self;
                     D -> C(z)
                 }
             }
@@ -58,7 +57,6 @@ def test_parse_complete_object_and_term_forms() -> None:
     obj = program.objects[0]
     assert obj.name == "C"
     assert [capture.name for capture in obj.captures] == ["a", "b"]
-    assert obj.captures[0].cloneable_marker
     assert obj.captures[1].mode == obj.captures[1].mode.__class__(
         ModeKind.BORROWS, "a"
     )
@@ -67,11 +65,8 @@ def test_parse_complete_object_and_term_forms() -> None:
     assert method.name == "M"
     assert method.self_mode.kind is ModeKind.BORROWS
     assert method.self_mode.lender is None
-    assert method.self_cloneable_marker
-    assert method.params[0].cloneable_marker
     assert method.params[1].mode.lender == "self"
     assert method.return_decl.mode.kind is ModeKind.SHARES
-    assert method.return_decl.cloneable
 
     body = method.body
     assert isinstance(body, Let)
@@ -84,7 +79,7 @@ def test_parse_complete_object_and_term_forms() -> None:
     assert match.binder == "z"
     assert [arm.tag for arm in match.arms] == ["C", "D"]
     assert isinstance(match.arms[0].body, ReturnTerm)
-    assert isinstance(match.arms[0].body.expr, Clone)
+    assert isinstance(match.arms[0].body.expr, Var)
     assert isinstance(match.arms[1].body, ExprTerm)
     assert isinstance(match.arms[1].body.expr, Construct)
 
@@ -103,7 +98,7 @@ def test_parse_prefix_and_postfix_expressions() -> None:
         let b : shares = share borrow borrows+shares from a;
         let c : mutates = a.f.g(borrow borrows from a).h;
         drop a.g;
-        drop clone c;
+        drop c;
         c
         """
     )
@@ -130,7 +125,24 @@ def test_parse_prefix_and_postfix_expressions() -> None:
     assert isinstance(third.body, DropThen)
     assert isinstance(third.body.source, SlotAccess)
     assert isinstance(third.body.body, DropThen)
-    assert isinstance(third.body.body.source, Clone)
+    assert isinstance(third.body.body.source, Var)
+
+
+def test_clone_is_an_ordinary_method_name() -> None:
+    program = parse(
+        """
+        object C (x : mutates) {
+            fn clone(self : borrows+mutates) : mutates { C(self.x) }
+        }
+        C(Nil()).clone()
+        """
+    )
+    method = program.objects[0].methods[0]
+    assert method.name == "clone"
+    term = program.term
+    assert isinstance(term, ExprTerm)
+    assert isinstance(term.expr, MethodCall)
+    assert term.expr.method == "clone"
 
 
 @pytest.mark.parametrize(

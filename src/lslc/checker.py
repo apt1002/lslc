@@ -7,7 +7,6 @@ from .continuation import (
     Binding,
     BorrowOp,
     Case,
-    CloneOp,
     Command,
     ConstructOp,
     ContProgram,
@@ -39,7 +38,6 @@ from .model import (
     Arm,
     Borrow,
     CaptureDecl,
-    Clone,
     Construct,
     DropThen,
     Expr,
@@ -117,9 +115,8 @@ class Value:
 @dataclass(frozen=True)
 class MethodSignature:
     name: str
-    slots: tuple[tuple[ModeKind, int | None, bool], ...]
+    slots: tuple[tuple[ModeKind, int | None], ...]
     return_mode: ModeKind
-    return_cloneable: bool
 
 
 @dataclass(frozen=True)
@@ -343,11 +340,7 @@ class SourceChecker:
     ) -> Shape:
         ordered = self._sort_lender_first(names, bindings)
         slots = tuple(
-            SlotDecl(
-                name,
-                bindings[name].binding.mode,
-                bindings[name].binding.cloneable,
-            )
+            SlotDecl(name, bindings[name].binding.mode)
             for name in ordered
         ) + extra_slots
         return self.add_shape(Shape(symbol, slots))
@@ -423,7 +416,7 @@ class SourceChecker:
                         f"capture {obj.name}.{capture.name} has a non-earlier lender"
                     )
             mode = Mode(capture.mode.kind, capture.mode.lender)
-            slots.append(SlotDecl(capture.name, mode, capture.cloneable_marker))
+            slots.append(SlotDecl(capture.name, mode))
         return self.add_shape(Shape(obj.name, tuple(slots)))
 
     def _resolve_method(
@@ -435,7 +428,6 @@ class SourceChecker:
             )
         resolved: list[Mode] = []
         positions: list[int | None] = []
-        slot_cloneability: list[bool] = []
 
         if decl.self_mode.is_persistent:
             resolved.append(Mode(decl.self_mode.kind))
@@ -448,7 +440,6 @@ class SourceChecker:
                 )
             resolved.append(Mode(decl.self_mode.kind, "ret"))
             positions.append(-1)
-        slot_cloneability.append(decl.self_cloneable_marker)
 
         param_names: list[str] = []
         param_runtime: list[str] = []
@@ -487,19 +478,14 @@ class SourceChecker:
                 positions.append(position)
             param_names.append(param.name)
             param_runtime.append(runtime_name)
-            slot_cloneability.append(param.cloneable_marker)
 
-        return_cloneable = decl.return_decl.cloneable
         signature = MethodSignature(
             decl.name,
             tuple(
-                (mode.kind, position, cloneable)
-                for mode, position, cloneable in zip(
-                    resolved, positions, slot_cloneability
-                )
+                (mode.kind, position)
+                for mode, position in zip(resolved, positions)
             ),
             decl.return_decl.mode.kind,
-            return_cloneable,
         )
         return signature, tuple(resolved), tuple(param_runtime)
 
@@ -514,19 +500,13 @@ class SourceChecker:
         del decl
         for index, mode in enumerate(resolved):
             name = "self" if index == 0 else f"arg{index - 1}"
-            cloneable = signature.slots[index][2]
-            slots.append(SlotDecl(name, mode, cloneable))
+            slots.append(SlotDecl(name, mode))
         frame_shape = self.add_shape(Shape(symbol, tuple(slots)))
-        result_marker = signature.return_cloneable
         return_shape = Shape(
             f"%Return{symbol}",
             (
                 SlotDecl("ret", Mode(ModeKind.MUTATES)),
-                SlotDecl(
-                    "result",
-                    Mode(signature.return_mode),
-                    result_marker,
-                ),
+                SlotDecl("result", Mode(signature.return_mode)),
             ),
         )
         self.add_shape(return_shape)
@@ -849,7 +829,7 @@ class SourceChecker:
                 selector_live = arm_state.bindings[value.name]
                 selector = selector_live.binding
                 arm_state.bindings[value.name] = LiveBinding(
-                    Binding(selector.mode, arm.tag, selector.cloneable),
+                    Binding(selector.mode, arm.tag),
                     selector_live.path,
                 )
                 arm_state, recovery_ops = self._recover_symbols(
@@ -933,8 +913,6 @@ class SourceChecker:
             return self._eval_slot_access(
                 expr, state, expected, finish, description
             )
-        if isinstance(expr, Clone):
-            return self._eval_clone(expr, state, expected, finish, description)
         if isinstance(expr, Borrow):
             return self._eval_borrow(expr, state, expected, finish, description)
         if isinstance(expr, Fix):
@@ -1318,12 +1296,6 @@ class SourceChecker:
             operands_list[index] = adjusted
             setup_ops.extend(borrow_ops)
         operands = tuple(operands_list)
-        for index, slot in enumerate(frame_slots[1:]):
-            if slot.cloneable and not operands[index].live.binding.cloneable:
-                raise self.fail(
-                    f"{description}: frame slot {slot.name!r} requires a "
-                    f"flagged cloneable operand"
-                )
 
         persistent_slot_names = [
             slot.name for slot in frame_slots[1:] if slot.mode.is_persistent
@@ -1544,7 +1516,6 @@ class SourceChecker:
                 SlotDecl(
                     retval_name,
                     Mode(info.return_shape.slot_map["result"].mode.kind),
-                    info.return_shape.slot_map["result"].cloneable,
                 ),
             ),
         )
@@ -2020,82 +1991,6 @@ class SourceChecker:
             description=f"{description} receiver",
         )
 
-    def _eval_clone(
-        self,
-        expr: Clone,
-        state: State,
-        expected: Expected,
-        finish: Finish,
-        description: str,
-    ) -> Command:
-        if expected.kind is not None and expected.kind is not ModeKind.MUTATES:
-            raise self.fail(f"{description}: clone produces mutates")
-
-        def after_source(value: Value, next_state: State) -> Command:
-            referenced = value.name in next_state.env.values()
-            ops: list[Op] = []
-            current = next_state
-            actual = value.live.binding.mode.kind
-            clone_source = value.name
-            temporary_borrow: str | None = None
-            if actual is not ModeKind.BORROWS:
-                if not borrow_allows(actual, ModeKind.BORROWS):
-                    raise self.fail(
-                        f"{description}: mode {actual.value} cannot supply a "
-                        f"read-only loan for clone"
-                    )
-                temporary_borrow = self.fresh_name()
-                current = self._emit(
-                    current,
-                    ops,
-                    BorrowOp(temporary_borrow, ModeKind.BORROWS, value.name),
-                    paths={temporary_borrow: ()},
-                    context=f"{description}: clone source loan",
-                )
-                clone_source = temporary_borrow
-            result_name = self.fresh_name()
-            current = self._emit(
-                current,
-                ops,
-                CloneOp(result_name, clone_source),
-                context="clone",
-            )
-            if temporary_borrow is not None:
-                current = self._emit(
-                    current,
-                    ops,
-                    DiscardOp(temporary_borrow),
-                    context="clone temporary loan cleanup",
-                )
-            if not referenced and value.name in current.bindings:
-                source_binding = current.bindings[value.name].binding
-                if source_binding.mode.is_loan:
-                    current = self._emit(
-                        current,
-                        ops,
-                        DiscardOp(value.name),
-                        context="clone temporary cleanup",
-                    )
-                elif not descendants(current.ir_ctx(), value.name):
-                    current = self._emit(
-                        current,
-                        ops,
-                        DropOp(value.name),
-                        context="clone temporary cleanup",
-                    )
-            result_value = Value(result_name, current.bindings[result_name])
-            self._check_expected(result_value, expected, description)
-            return prepend_ops(ops, finish(result_value, current))
-
-        return self._eval_expr(
-            expr.source,
-            state,
-            Expected(),
-            consume=False,
-            finish=after_source,
-            description=f"{description} clone operand",
-        )
-
     def _eval_borrow(
         self,
         expr: Borrow,
@@ -2361,10 +2256,6 @@ class SourceChecker:
         result_slot = info.return_shape.slot_map["result"]
         if value.live.binding.mode.kind is not result_slot.mode.kind:
             raise self.fail("return value mode does not match method declaration")
-        if result_slot.cloneable and not value.live.binding.cloneable:
-            raise self.fail(
-                "cloneable method return requires a flagged cloneable value"
-            )
         if "ret" not in state.bindings:
             raise self.fail("internal error: method return continuation is missing")
         if value.name == "ret":

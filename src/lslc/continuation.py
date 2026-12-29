@@ -14,11 +14,6 @@ class ContinuationError(ValueError):
 class SlotDecl:
     name: str
     mode: Mode
-    cloneable_marker: bool = False
-
-    @property
-    def cloneable(self) -> bool:
-        return self.cloneable_marker
 
 
 @dataclass(frozen=True)
@@ -30,18 +25,11 @@ class Shape:
     def slot_map(self) -> dict[str, SlotDecl]:
         return {slot.name: slot for slot in self.slots}
 
-    @property
-    def cloneable(self) -> bool:
-        if any(slot.mode.kind is ModeKind.BORROWS_MUTATES for slot in self.slots):
-            return False
-        return all(slot.cloneable for slot in self.slots if slot.mode.is_persistent)
-
 
 @dataclass(frozen=True)
 class Binding:
     mode: Mode
     symbol: str | None = None
-    cloneable: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,12 +58,6 @@ class DerefOp:
     source: str
     slot: str
     kind: ModeKind
-
-
-@dataclass(frozen=True)
-class CloneOp:
-    result: str
-    source: str
 
 
 @dataclass(frozen=True)
@@ -129,7 +111,6 @@ Op = (
     | BorrowOp
     | CopyOp
     | DerefOp
-    | CloneOp
     | SwapOp
     | DemoteOp
     | FixOp
@@ -335,12 +316,8 @@ def shape_context(
 ) -> dict[str, Binding]:
     ctx: dict[str, Binding] = {}
     for slot in shape.slots:
-        flag = slot.cloneable
-        if slot.mode.is_loan:
-            assert slot.mode.lender is not None
-            flag = flag or ctx[slot.mode.lender].cloneable
         symbol = target_symbol if selector is not None and slot.name == selector else None
-        ctx[slot.name] = Binding(slot.mode, symbol, flag)
+        ctx[slot.name] = Binding(slot.mode, symbol)
     validate_context(ctx)
     return ctx
 
@@ -372,8 +349,6 @@ def find_realization(
                 parent = mapping.get(slot.mode.lender)
                 if parent is None or binding.mode.lender != parent:
                     continue
-            if slot.cloneable and not binding.cloneable:
-                continue
             mapping[slot.name] = name
             used.add(name)
             if search(index + 1):
@@ -473,11 +448,6 @@ def apply_op(
                 raise ContinuationError(
                     f"constructor: persistent slot {slot_name!r} names a loan"
                 )
-            if slot.cloneable and not binding.cloneable:
-                raise ContinuationError(
-                    f"constructor: cloneable slot {slot_name!r} names an "
-                    f"unflagged binding"
-                )
         selected_set = set(binding_names)
         roots: set[str] = set()
         for name in selected_set:
@@ -495,9 +465,7 @@ def apply_op(
                 )
         for name in selected_set:
             del new[name]
-        new[op.result] = Binding(
-            Mode(ModeKind.MUTATES), op.symbol, shape.cloneable
-        )
+        new[op.result] = Binding(Mode(ModeKind.MUTATES), op.symbol)
     elif isinstance(op, BorrowOp):
         if not op.kind.is_loan:
             raise ContinuationError("borrow: result mode must be a loan mode")
@@ -509,17 +477,14 @@ def apply_op(
                 f"borrow: cannot borrow {op.kind.value} from "
                 f"{lender.mode.kind.value}"
             )
-        flag = lender.cloneable
-        new[op.result] = Binding(
-            Mode(op.kind, op.lender), lender.symbol, flag
-        )
+        new[op.result] = Binding(Mode(op.kind, op.lender), lender.symbol)
     elif isinstance(op, CopyOp):
         _require_fresh(new, op.result)
         source = _require_binding(new, op.source, "copy")
         _require_leaf(new, op.source, "copy")
         if source.mode.kind not in (ModeKind.BORROWS, ModeKind.BORROWS_SHARES):
             raise ContinuationError("copy: source must be a copyable loan")
-        new[op.result] = Binding(source.mode, source.symbol, source.cloneable)
+        new[op.result] = Binding(source.mode, source.symbol)
     elif isinstance(op, DerefOp):
         _require_fresh(new, op.result)
         source = _require_binding(new, op.source, "deref")
@@ -565,19 +530,7 @@ def apply_op(
                 )
         else:
             raise ContinuationError("deref: invalid loan mode")
-        flag = source.cloneable or slot.cloneable
-        new[op.result] = Binding(Mode(op.kind, op.source), None, flag)
-    elif isinstance(op, CloneOp):
-        _require_fresh(new, op.result)
-        source = _require_binding(new, op.source, "clone")
-        _require_leaf(new, op.source, "clone")
-        if source.mode.kind is not ModeKind.BORROWS:
-            raise ContinuationError("clone: source must be a borrows loan")
-        if not source.cloneable:
-            raise ContinuationError("clone: source must be flagged cloneable")
-        new[op.result] = Binding(
-            Mode(ModeKind.MUTATES), source.symbol, True
-        )
+        new[op.result] = Binding(Mode(op.kind, op.source))
     elif isinstance(op, SwapOp):
         _require_fresh(new, op.result)
         receiver = _require_binding(new, op.receiver, "swap")
@@ -606,13 +559,8 @@ def apply_op(
         _require_leaf(new, op.replacement, "swap")
         if replacement.mode.kind is not slot.mode.kind:
             raise ContinuationError("swap: replacement has the wrong mode")
-        flag = slot.cloneable or receiver.cloneable
-        if flag and not replacement.cloneable:
-            raise ContinuationError(
-                "swap: replacement must be flagged cloneable"
-            )
         del new[op.replacement]
-        new[op.result] = Binding(Mode(slot.mode.kind), None, flag)
+        new[op.result] = Binding(Mode(slot.mode.kind))
     elif isinstance(op, DemoteOp):
         binding = _require_binding(new, op.name, "demote")
         _require_leaf(new, op.name, "demote")
@@ -624,29 +572,24 @@ def apply_op(
         new[op.name] = Binding(
             Mode(ModeKind.BORROWS, binding.mode.lender),
             binding.symbol,
-            binding.cloneable,
         )
     elif isinstance(op, FixOp):
         binding = _require_binding(new, op.name, "fix")
         _require_leaf(new, op.name, "fix")
         if binding.mode.kind is not ModeKind.MUTATES:
             raise ContinuationError("fix: requires a mutates binding")
-        new[op.name] = Binding(
-            Mode(ModeKind.SHARES), binding.symbol, binding.cloneable
-        )
+        new[op.name] = Binding(Mode(ModeKind.SHARES), binding.symbol)
     elif isinstance(op, ShareOp):
         binding = _require_binding(new, op.name, "share")
         _require_leaf(new, op.name, "share")
         if binding.mode.kind is not ModeKind.BORROWS_SHARES:
             raise ContinuationError("share: requires a borrows+shares loan")
-        new[op.name] = Binding(
-            Mode(ModeKind.SHARES), binding.symbol, binding.cloneable
-        )
+        new[op.name] = Binding(Mode(ModeKind.SHARES), binding.symbol)
     elif isinstance(op, GuessOp):
         binding = _require_binding(new, op.name, "guess")
         if binding.symbol is not None:
             raise ContinuationError("guess: binding already has a symbol")
-        new[op.name] = Binding(binding.mode, op.symbol, binding.cloneable)
+        new[op.name] = Binding(binding.mode, op.symbol)
     elif isinstance(op, PivotOp):
         source = _require_binding(new, op.source, "pivot")
         _require_leaf(new, op.source, "pivot")
@@ -671,9 +614,7 @@ def apply_op(
         del remaining[op.source]
         realize(remaining, new_shape)
         new = shape_context(source_shape)
-        new[op.result] = Binding(
-            Mode(ModeKind.MUTATES), op.symbol, new_shape.cloneable
-        )
+        new[op.result] = Binding(Mode(ModeKind.MUTATES), op.symbol)
     elif isinstance(op, DiscardOp):
         binding = _require_binding(new, op.name, "discard")
         if not binding.mode.is_loan:
@@ -685,7 +626,6 @@ def apply_op(
                 new[name] = Binding(
                     Mode(borrower.mode.kind, parent),
                     borrower.symbol,
-                    borrower.cloneable,
                 )
     elif isinstance(op, DropOp):
         binding = _require_binding(new, op.name, "drop")
@@ -772,8 +712,7 @@ def _format_mode(mode: Mode) -> str:
 
 
 def _format_slot(slot: SlotDecl) -> str:
-    suffix = " [cloneable]" if slot.cloneable_marker else ""
-    return f"{slot.name} : {_format_mode(slot.mode)}{suffix};"
+    return f"{slot.name} : {_format_mode(slot.mode)};"
 
 
 def _format_op(op: Op) -> str:
@@ -789,8 +728,6 @@ def _format_op(op: Op) -> str:
             f"let {op.result} = deref {op.source} at {op.slot} "
             f"as {op.kind.value};"
         )
-    if isinstance(op, CloneOp):
-        return f"let {op.result} = clone {op.source};"
     if isinstance(op, SwapOp):
         return (
             f"let {op.result} = swap {op.receiver} at {op.slot} "

@@ -6,7 +6,6 @@ from lslc.continuation import (
     Binding,
     BorrowOp,
     Case,
-    CloneOp,
     ConstructOp,
     ContProgram,
     ContinuationError,
@@ -71,9 +70,8 @@ def borrows_shares(lender: str) -> Mode:
 def binding(
     mode: Mode,
     symbol: str | None = None,
-    cloneable: bool = False,
 ) -> Binding:
-    return Binding(mode, symbol, cloneable)
+    return Binding(mode, symbol)
 
 
 def shapes(*items: Shape) -> dict[str, Shape]:
@@ -89,37 +87,20 @@ PAIR = Shape(
         SlotDecl("b", mutates()),
     ),
 )
-CLONE_PAIR = Shape(
-    "%ClonePair",
-    (
-        SlotDecl("a", mutates(), True),
-        SlotDecl("b", mutates(), True),
-    ),
-)
 SHARED_ONE = Shape("%SharedOne", (SlotDecl("v", shares()),))
-CLONE_SHARED_ONE = Shape(
-    "%CloneSharedOne", (SlotDecl("v", shares(), True),)
-)
 WRAP = Shape(
     "%Wrap",
     (
-        SlotDecl("base", mutates(), True),
-        SlotDecl("part", borrows("base"), True),
+        SlotDecl("base", mutates()),
+        SlotDecl("part", borrows("base")),
     ),
 )
 WRAP_DEEP = Shape(
     "%WrapDeep",
     (
-        SlotDecl("base", mutates(), True),
-        SlotDecl("part", borrows("base"), True),
-        SlotDecl("deep", borrows("part"), True),
-    ),
-)
-UNMARKED_WRAP = Shape(
-    "%UnmarkedWrap",
-    (
         SlotDecl("base", mutates()),
         SlotDecl("part", borrows("base")),
+        SlotDecl("deep", borrows("part")),
     ),
 )
 
@@ -156,29 +137,13 @@ def test_validate_shape_rejects_bad_declarations() -> None:
         )
 
 
-def test_shape_cloneability() -> None:
-    assert Shape("%Empty", ()).cloneable
-    assert not PAIR.cloneable
-    assert CLONE_PAIR.cloneable
-    assert not SHARED_ONE.cloneable
-    assert CLONE_SHARED_ONE.cloneable
-    assert WRAP.cloneable
-    assert not Shape(
-        "%MutableLoan",
-        (
-            SlotDecl("a", mutates(), True),
-            SlotDecl("b", borrows_mutates("a")),
-        ),
-    ).cloneable
-
-
 def test_validate_context_rules() -> None:
     validate_context(
         {
-            "r": binding(mutates(), "%Leaf", True),
-            "b": binding(borrows("r"), "%Leaf", True),
-            "s": binding(shares(), "%Leaf", True),
-            "bs": binding(borrows_shares("s"), "%Leaf", True),
+            "r": binding(mutates(), "%Leaf"),
+            "b": binding(borrows("r"), "%Leaf"),
+            "s": binding(shares(), "%Leaf"),
+            "bs": binding(borrows_shares("s"), "%Leaf"),
         }
     )
     with pytest.raises(ContinuationError, match="no lender"):
@@ -194,11 +159,11 @@ def test_validate_context_rules() -> None:
                 "y": binding(borrows("x")),
             }
         )
-    validate_context({"s": binding(shares(), None, False)})
+    validate_context({"s": binding(shares(), None)})
     with pytest.raises(ContinuationError, match="non-mutable ancestor"):
         validate_context(
             {
-                "s": binding(shares(), None, True),
+                "s": binding(shares(), None),
                 "b": binding(borrows("s")),
                 "m": binding(borrows_mutates("b")),
             }
@@ -207,9 +172,9 @@ def test_validate_context_rules() -> None:
 
 def test_context_helpers() -> None:
     ctx = {
-        "r": binding(mutates(), "%Leaf", True),
-        "p": binding(borrows("r"), None, True),
-        "m": binding(borrows_mutates("p"), None, True),
+        "r": binding(mutates(), "%Leaf"),
+        "p": binding(borrows("r"), None),
+        "m": binding(borrows_mutates("p"), None),
     }
     assert is_leaf(ctx, "m")
     assert not is_leaf(ctx, "r")
@@ -228,22 +193,19 @@ def test_shape_context_and_realization() -> None:
     shape = Shape(
         "%Node",
         (
-            SlotDecl("root", mutates(), True),
+            SlotDecl("root", mutates()),
             SlotDecl("view", borrows("root")),
             SlotDecl("shared", shares()),
         ),
     )
     ctx = shape_context(shape, selector="view", target_symbol="%Leaf")
-    assert ctx["root"].cloneable
-    assert ctx["view"].cloneable
-    assert not ctx["shared"].cloneable
     assert ctx["view"].symbol == "%Leaf"
     assert ctx["root"].symbol is None
 
     reordered = {
-        "q": binding(shares(), None, True),
-        "p": binding(borrows("r"), None, True),
-        "r": binding(mutates(), None, True),
+        "q": binding(shares(), None),
+        "p": binding(borrows("r"), None),
+        "r": binding(mutates(), None),
     }
     mapping = realize(reordered, shape)
     assert mapping == {"root": "r", "view": "p", "shared": "q"}
@@ -252,15 +214,15 @@ def test_shape_context_and_realization() -> None:
     assert mapping["root"] == "r"
 
     with pytest.raises(ContinuationError, match="does not realize"):
-        realize({"r": binding(mutates(), None, False),
-                 "p": binding(borrows("r"), None, False),
-                 "q": binding(shares(), None, True)}, shape)
+        realize({"r": binding(shares(), None),
+                 "p": binding(borrows("r"), None),
+                 "q": binding(shares(), None)}, shape)
     with pytest.raises(ContinuationError, match="does not realize"):
-        realize({"r": binding(mutates(), None, True),
-                 "p": binding(borrows("other"), None, True),
-                 "q": binding(shares(), None, True)}, shape)
+        realize({"r": binding(mutates(), None),
+                 "p": binding(borrows("other"), None),
+                 "q": binding(shares(), None)}, shape)
     with pytest.raises(ContinuationError, match="does not realize"):
-        realize({"r": binding(mutates(), None, True)}, shape)
+        realize({"r": binding(mutates(), None)}, shape)
 
 
 def test_borrow_mode_table() -> None:
@@ -281,10 +243,10 @@ def test_borrow_mode_table() -> None:
 
 
 def test_construct_moves_whole_trees() -> None:
-    leaf = binding(mutates(), "%Leaf", True)
-    root = binding(mutates(), "%Leaf", True)
-    view = binding(borrows("root"), None, True)
-    deep = binding(borrows("view"), None, True)
+    leaf = binding(mutates(), "%Leaf")
+    root = binding(mutates(), "%Leaf")
+    view = binding(borrows("root"), None)
+    deep = binding(borrows("view"), None)
     ctx = {"root": root, "view": view, "deep": deep}
     mapping = shapes(LEAF, WRAP_DEEP)
     result = apply_op(
@@ -297,7 +259,7 @@ def test_construct_moves_whole_trees() -> None:
         mapping,
     )
     assert set(result) == {"node"}
-    assert result["node"] == binding(mutates(), "%WrapDeep", True)
+    assert result["node"] == binding(mutates(), "%WrapDeep")
 
     unwrapped = apply_op(
         {"a": leaf},
@@ -306,7 +268,6 @@ def test_construct_moves_whole_trees() -> None:
     )
     assert unwrapped["leaf"].mode.kind is M
     assert unwrapped["leaf"].symbol == "%Leaf"
-    assert unwrapped["leaf"].cloneable
 
 
 @pytest.mark.parametrize(
@@ -335,20 +296,14 @@ def test_construct_moves_whole_trees() -> None:
             "wrong mode",
         ),
         (
-            {"base": binding(mutates(), None, True),
-             "part": binding(borrows("other"), None, False)},
+            {"base": binding(mutates(), None),
+             "part": binding(borrows("other"), None)},
             ConstructOp("x", "%Wrap", (("base", "base"), ("part", "part"))),
             "does not borrow from",
         ),
         (
-            {"base": binding(mutates(), "%Leaf", False),
-             "part": binding(borrows("base"), None, False)},
-            ConstructOp("x", "%Wrap", (("base", "base"), ("part", "part"))),
-            "unflagged binding",
-        ),
-        (
-            {"root": binding(mutates(), "%Leaf", True),
-             "view": binding(borrows("root"), None, True)},
+            {"root": binding(mutates(), "%Leaf"),
+             "view": binding(borrows("root"), None)},
             ConstructOp("x", "%One", (("v", "root"),)),
             "whole tree",
         ),
@@ -362,27 +317,27 @@ def test_construct_rejections(ctx, op, message) -> None:
 def test_borrow_positive_cases() -> None:
     mapping = shapes()
     ctx = {
-        "m": binding(mutates(), "%Leaf", True),
-        "s": binding(shares(), "%Leaf", True),
+        "m": binding(mutates(), "%Leaf"),
+        "s": binding(shares(), "%Leaf"),
     }
     got = apply_op(ctx, BorrowOp("r", B, "m"), mapping)
-    assert got["r"] == binding(borrows("m"), "%Leaf", True)
+    assert got["r"] == binding(borrows("m"), "%Leaf")
     got = apply_op(ctx, BorrowOp("r", BM, "m"), mapping)
     assert got["r"].mode == borrows_mutates("m")
     got = apply_op(ctx, BorrowOp("r", BS, "s"), mapping)
-    assert got["r"] == binding(borrows_shares("s"), "%Leaf", True)
+    assert got["r"] == binding(borrows_shares("s"), "%Leaf")
     got = apply_op(ctx, BorrowOp("r", B, "s"), mapping)
-    assert got["r"] == binding(borrows("s"), "%Leaf", True)
+    assert got["r"] == binding(borrows("s"), "%Leaf")
 
     reborrow = {
-        "root": binding(mutates(), None, True),
-        "bm": binding(borrows_mutates("root"), "%Leaf", True),
+        "root": binding(mutates(), None),
+        "bm": binding(borrows_mutates("root"), "%Leaf"),
     }
     assert apply_op(reborrow, BorrowOp("r", BM, "bm"), mapping)["r"].mode == borrows_mutates("bm")
     assert apply_op(reborrow, BorrowOp("r", B, "bm"), mapping)["r"].mode == borrows("bm")
     shared_reborrow = {
-        "root": binding(shares(), None, True),
-        "bs": binding(borrows_shares("root"), "%Leaf", True),
+        "root": binding(shares(), None),
+        "bs": binding(borrows_shares("root"), "%Leaf"),
     }
     assert apply_op(shared_reborrow, BorrowOp("r", BS, "bs"), mapping)["r"].mode == borrows_shares("bs")
     assert apply_op(shared_reborrow, BorrowOp("r", B, "bs"), mapping)["r"].mode == borrows("bs")
@@ -413,15 +368,15 @@ def test_copy_rules() -> None:
     mapping = shapes()
     ctx = {
         "m": binding(mutates()),
-        "r": binding(borrows("m"), "%Leaf", True),
-        "s": binding(shares(), None, True),
-        "bs": binding(borrows_shares("s"), "%Leaf", True),
+        "r": binding(borrows("m"), "%Leaf"),
+        "s": binding(shares(), None),
+        "bs": binding(borrows_shares("s"), "%Leaf"),
     }
     got = apply_op(ctx, CopyOp("r2", "r"), mapping)
-    assert got["r2"] == binding(borrows("m"), "%Leaf", True)
+    assert got["r2"] == binding(borrows("m"), "%Leaf")
     assert got["r"] == ctx["r"]
     got = apply_op(ctx, CopyOp("bs2", "bs"), mapping)
-    assert got["bs2"] == binding(borrows_shares("s"), "%Leaf", True)
+    assert got["bs2"] == binding(borrows_shares("s"), "%Leaf")
 
     with pytest.raises(ContinuationError, match="copyable loan"):
         apply_op({"m": binding(mutates())}, CopyOp("c", "m"), mapping)
@@ -465,22 +420,21 @@ def test_deref_rules() -> None:
         MUTABLE_LEAF_SHAPE,
         SHARES_LEAF_SHAPE,
     )
-    root = binding(mutates(), "%DerefShape", False)
-    source = binding(borrows("root"), "%DerefShape", False)
+    root = binding(mutates(), "%DerefShape")
+    source = binding(borrows("root"), "%DerefShape")
     ctx = {"root": root, "src": source}
     got = apply_op(ctx, DerefOp("x", "src", "m", B), mapping)
-    assert got["x"] == binding(borrows("src"), None, False)
+    assert got["x"] == binding(borrows("src"), None)
     got = apply_op(ctx, DerefOp("x", "src", "bs", B), mapping)
-    assert not got["x"].cloneable
+    assert got["x"].mode == borrows("src")
     got = apply_op(ctx, DerefOp("x", "src", "s", BS), mapping)
-    assert got["x"] == binding(borrows_shares("src"), None, False)
+    assert got["x"] == binding(borrows_shares("src"), None)
     got = apply_op(ctx, DerefOp("x", "src", "bs", BS), mapping)
     assert got["x"].mode.kind is BS
 
     mutable_source = {"root": root, "src": binding(borrows_mutates("root"), "%MutableLeafShape")}
     got = apply_op(mutable_source, DerefOp("x", "src", "leaf", BM), mapping)
     assert got["x"].mode == borrows_mutates("src")
-    assert not got["x"].cloneable
 
     nonleaf_source = {
         "root": root,
@@ -558,49 +512,8 @@ def test_deref_rejections(ctx, op, message) -> None:
         apply_op(ctx, op, shapes(DEREF_SHAPE))
 
 
-def test_clone_rules() -> None:
-    mapping = shapes()
-    ctx = {
-        "m": binding(mutates(), None, True),
-        "r": binding(borrows("m"), "%Leaf", True),
-    }
-    got = apply_op(ctx, CloneOp("c", "r"), mapping)
-    assert got["c"] == binding(mutates(), "%Leaf", True)
-    assert got["r"] == ctx["r"]
-
-    with pytest.raises(ContinuationError, match="cloneable"):
-        apply_op(
-            {"m": binding(mutates()), "r": binding(borrows("m"), "%Leaf", False)},
-            CloneOp("c", "r"),
-            mapping,
-        )
-    with pytest.raises(ContinuationError, match="borrows loan"):
-        apply_op(
-            {"r": binding(shares(), "%Leaf", True)},
-            CloneOp("c", "r"),
-            mapping,
-        )
-    with pytest.raises(ContinuationError, match="not a leaf"):
-        apply_op(
-            {"m": binding(mutates()),
-             "r": binding(borrows("m"), "%Leaf", True),
-             "q": binding(borrows("r"), None, True)},
-            CloneOp("c", "r"),
-            mapping,
-        )
-    with pytest.raises(ContinuationError, match="not fresh"):
-        apply_op(ctx, CloneOp("r", "r"), mapping)
-
-
 SWAP_LEAF = Shape(
     "%SwapLeaf",
-    (
-        SlotDecl("a", mutates(), True),
-        SlotDecl("b", shares()),
-    ),
-)
-SWAP_UNMARKED = Shape(
-    "%SwapUnmarked",
     (
         SlotDecl("a", mutates()),
         SlotDecl("b", shares()),
@@ -609,50 +522,31 @@ SWAP_UNMARKED = Shape(
 SWAP_NONLEAF = Shape(
     "%SwapNonleaf",
     (
-        SlotDecl("a", mutates(), True),
+        SlotDecl("a", mutates()),
         SlotDecl("view", borrows("a")),
     ),
 )
 
 
 def test_swap_rules() -> None:
-    mapping = shapes(SWAP_LEAF, SWAP_UNMARKED, SWAP_NONLEAF)
-    root = binding(mutates(), "%SwapLeaf", True)
-    receiver = binding(borrows_mutates("root"), "%SwapLeaf", True)
-    replacement = binding(mutates(), "%Leaf", True)
+    mapping = shapes(SWAP_LEAF, SWAP_NONLEAF)
+    root = binding(mutates(), "%SwapLeaf")
+    receiver = binding(borrows_mutates("root"), "%SwapLeaf")
+    replacement = binding(mutates(), "%Leaf")
     ctx = {"root": root, "recv": receiver, "repl": replacement}
     got = apply_op(ctx, SwapOp("old", "recv", "a", "repl"), mapping)
     assert set(got) == {"root", "recv", "old"}
     assert got["recv"] == receiver
     assert got["root"] == root
-    assert got["old"] == binding(mutates(), None, True)
+    assert got["old"] == binding(mutates(), None)
 
-    shared_replacement = binding(shares(), "%Leaf", True)
+    shared_replacement = binding(shares(), "%Leaf")
     got = apply_op(
         {"root": root, "recv": receiver, "repl": shared_replacement},
         SwapOp("old", "recv", "b", "repl"),
         mapping,
     )
-    assert got["old"] == binding(shares(), None, True)
-
-    unmarked_root = binding(mutates(), "%SwapUnmarked", False)
-    unmarked_receiver = binding(borrows_mutates("root"), "%SwapUnmarked", False)
-    got = apply_op(
-        {"root": unmarked_root, "recv": unmarked_receiver,
-         "repl": binding(mutates(), None, False)},
-        SwapOp("old", "recv", "a", "repl"),
-        mapping,
-    )
-    assert got["old"] == binding(mutates(), None, False)
-
-    flagged_unmarked = binding(borrows_mutates("root"), "%SwapUnmarked", True)
-    with pytest.raises(ContinuationError, match="replacement must be flagged"):
-        apply_op(
-            {"root": unmarked_root, "recv": flagged_unmarked,
-             "repl": binding(mutates(), None, False)},
-            SwapOp("old", "recv", "a", "repl"),
-            mapping,
-        )
+    assert got["old"] == binding(shares(), None)
     with pytest.raises(ContinuationError, match="receiver must be a borrows\\+mutates"):
         apply_op(
             {"root": root, "recv": binding(borrows("root")),
@@ -677,7 +571,7 @@ def test_swap_rules() -> None:
     with pytest.raises(ContinuationError, match="target slot must be persistent"):
         apply_op(
             {"root": root, "recv": binding(borrows_mutates("root"), "%SwapNonleaf"),
-             "repl": binding(mutates(), None, True)},
+             "repl": binding(mutates(), None)},
             SwapOp("old", "recv", "view", "repl"),
             mapping,
         )
@@ -707,33 +601,24 @@ def test_swap_rules() -> None:
 def test_demote_fix_and_share_rules() -> None:
     mapping = shapes()
     ctx = {
-        "m": binding(mutates(), "%Leaf", True),
-        "bm": binding(borrows_mutates("m"), "%Leaf", True),
-        "s": binding(shares(), None, True),
-        "bs": binding(borrows_shares("s"), "%Leaf", True),
+        "m": binding(mutates(), "%Leaf"),
+        "bm": binding(borrows_mutates("m"), "%Leaf"),
+        "s": binding(shares(), None),
+        "bs": binding(borrows_shares("s"), "%Leaf"),
     }
     got = apply_op(ctx, DemoteOp("bm"), mapping)
-    assert got["bm"] == binding(borrows("m"), "%Leaf", True)
+    assert got["bm"] == binding(borrows("m"), "%Leaf")
     got = apply_op(ctx, DemoteOp("bs"), mapping)
-    assert got["bs"] == binding(borrows("s"), "%Leaf", True)
-    got = apply_op({"m": binding(mutates(), "%Leaf", True)}, FixOp("m"), mapping)
-    assert got["m"] == binding(shares(), "%Leaf", True)
+    assert got["bs"] == binding(borrows("s"), "%Leaf")
     got = apply_op({"m": binding(mutates(), "%Leaf")}, FixOp("m"), mapping)
-    assert got["m"] == binding(shares(), "%Leaf", False)
-    got = apply_op(
-        {"s": binding(shares(), None, True),
-         "bs": binding(borrows_shares("s"), None, True)},
-        ShareOp("bs"),
-        mapping,
-    )
-    assert got["bs"] == binding(shares(), None, True)
+    assert got["m"] == binding(shares(), "%Leaf")
     got = apply_op(
         {"s": binding(shares(), None),
          "bs": binding(borrows_shares("s"), None)},
         ShareOp("bs"),
         mapping,
     )
-    assert got["bs"] == binding(shares(), None, False)
+    assert got["bs"] == binding(shares(), None)
 
     with pytest.raises(ContinuationError, match="requires a strong loan"):
         apply_op({"r": binding(borrows("m"))}, DemoteOp("r"), mapping)
@@ -744,10 +629,8 @@ def test_demote_fix_and_share_rules() -> None:
             DemoteOp("bm"),
             mapping,
         )
-    got = apply_op({"m": binding(mutates(), None, False)}, FixOp("m"), mapping)
-    assert got["m"] == binding(shares(), None, False)
     with pytest.raises(ContinuationError, match="requires a mutates binding"):
-        apply_op({"x": binding(shares(), None, True)}, FixOp("x"), mapping)
+        apply_op({"x": binding(shares(), None)}, FixOp("x"), mapping)
     with pytest.raises(ContinuationError, match="requires a borrows\\+shares"):
         apply_op({"x": binding(borrows("m"))}, ShareOp("x"), mapping)
 
@@ -756,10 +639,10 @@ def test_guess_rules() -> None:
     mapping = shapes()
     ctx = {
         "root": binding(mutates()),
-        "x": binding(borrows("root"), None, True),
+        "x": binding(borrows("root"), None),
     }
     got = apply_op(ctx, GuessOp("x", "%Leaf"), mapping)
-    assert got["x"] == binding(borrows("root"), "%Leaf", True)
+    assert got["x"] == binding(borrows("root"), "%Leaf")
     with pytest.raises(ContinuationError, match="already has a symbol"):
         apply_op(got, GuessOp("x", "%Leaf"), mapping)
     with pytest.raises(ContinuationError, match="does not exist"):
@@ -774,40 +657,40 @@ def test_pivot_rules() -> None:
             SlotDecl("p", borrows("a")),
         ),
     )
-    node_b = Shape("%NodeB", (SlotDecl("b", mutates(), True),))
+    node_b = Shape("%NodeB", (SlotDecl("b", mutates()),))
     mapping = shapes(node_a, node_b, LEAF)
     ctx = {
-        "u": binding(mutates(), "%NodeA", False),
-        "b": binding(mutates(), "%Leaf", True),
+        "u": binding(mutates(), "%NodeA"),
+        "b": binding(mutates(), "%Leaf"),
     }
     got = apply_op(ctx, PivotOp("u", "old", "%NodeB"), mapping)
-    assert got["a"] == binding(mutates(), None, False)
-    assert got["p"] == binding(borrows("a"), None, False)
-    assert got["old"] == binding(mutates(), "%NodeB", True)
+    assert got["a"] == binding(mutates(), None)
+    assert got["p"] == binding(borrows("a"), None)
+    assert got["old"] == binding(mutates(), "%NodeB")
     assert "u" not in got and "b" not in got
 
     back = apply_op(
         {"a": binding(mutates()), "p": binding(borrows("a")),
-         "old": binding(mutates(), "%NodeB", True)},
+         "old": binding(mutates(), "%NodeB")},
         PivotOp("old", "again", "%NodeA"),
         mapping,
     )
-    assert back["b"] == binding(mutates(), None, True)
-    assert back["again"] == binding(mutates(), "%NodeA", False)
+    assert back["b"] == binding(mutates(), None)
+    assert back["again"] == binding(mutates(), "%NodeA")
 
     with pytest.raises(ContinuationError, match="source must be persistent mutates"):
         apply_op({"u": binding(borrows_mutates("r"))}, PivotOp("u", "old", "%NodeB"), mapping)
     with pytest.raises(ContinuationError, match="not a leaf"):
         apply_op(
             {"u": binding(mutates(), "%NodeA"),
-             "b": binding(mutates(), "%Leaf", True),
+             "b": binding(mutates(), "%Leaf"),
              "q": binding(borrows("u"))},
             PivotOp("u", "old", "%NodeB"),
             mapping,
         )
     with pytest.raises(ContinuationError, match="no known symbol"):
         apply_op(
-            {"u": binding(mutates()), "b": binding(mutates(), None, True)},
+            {"u": binding(mutates()), "b": binding(mutates(), None)},
             PivotOp("u", "old", "%NodeB"),
             mapping,
         )
@@ -819,38 +702,29 @@ def test_pivot_rules() -> None:
             PivotOp("u", "old", "%NodeB"),
             mapping,
         )
-    with pytest.raises(ContinuationError, match="does not realize shape"):
-        apply_op(
-            {"u": binding(mutates(), "%NodeA"),
-             "b": binding(mutates(), None, False)},
-            PivotOp("u", "old", "%NodeB"),
-            mapping,
-        )
-
-
 def test_discard_and_drop_rules() -> None:
     mapping = shapes()
     ctx = {
         "root": binding(mutates()),
-        "p": binding(borrows_mutates("root"), "%Leaf", True),
-        "q": binding(borrows_mutates("p"), "%Leaf", True),
+        "p": binding(borrows_mutates("root"), "%Leaf"),
+        "q": binding(borrows_mutates("p"), "%Leaf"),
     }
     got = apply_op(ctx, DiscardOp("p"), mapping)
     assert "p" not in got
-    assert got["q"] == binding(borrows_mutates("root"), "%Leaf", True)
+    assert got["q"] == binding(borrows_mutates("root"), "%Leaf")
     got = apply_op(ctx, DiscardOp("q"), mapping)
     assert "q" not in got
     with pytest.raises(ContinuationError, match="not a loan"):
         apply_op(ctx, DiscardOp("root"), mapping)
 
     got = apply_op(
-        {"m": binding(mutates()), "s": binding(shares(), None, True)},
+        {"m": binding(mutates()), "s": binding(shares(), None)},
         DropOp("m"),
         mapping,
     )
     assert set(got) == {"s"}
     got = apply_op(
-        {"m": binding(mutates()), "s": binding(shares(), None, True)},
+        {"m": binding(mutates()), "s": binding(shares(), None)},
         DropOp("s"),
         mapping,
     )
@@ -886,7 +760,7 @@ def test_command_checking_and_program_validation() -> None:
     with pytest.raises(ContinuationError, match="does not realize"):
         check_command(
             ContProgram((ONE,), (), Halt()),
-            {"x": binding(shares(), None, True)},
+            {"x": binding(shares(), None)},
             Jump("%One", "v"),
         )
     with pytest.raises(ContinuationError, match="does not end"):
@@ -918,7 +792,7 @@ def test_all_program_op_formatters_are_supported() -> None:
     shape = Shape(
         "%All",
         (
-            SlotDecl("a", mutates(), True),
+            SlotDecl("a", mutates()),
             SlotDecl("b", shares()),
             SlotDecl("p", borrows("a")),
             SlotDecl("q", borrows_shares("b")),
@@ -928,7 +802,6 @@ def test_all_program_op_formatters_are_supported() -> None:
         BorrowOp("r", B, "a"),
         CopyOp("r2", "r"),
         DerefOp("d", "r", "a", B),
-        CloneOp("c", "r"),
         SwapOp("old", "r", "a", "r2"),
         DemoteOp("p"),
         FixOp("a"),
@@ -943,7 +816,6 @@ def test_all_program_op_formatters_are_supported() -> None:
         "borrow borrows from a",
         "copy r",
         "deref r at a as borrows",
-        "clone r",
         "swap r at a with r2",
         "demote p",
         "fix a",

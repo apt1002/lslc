@@ -35,7 +35,6 @@ The source language and target language live in different worlds:
 | object `C` | capture shape `C` | node symbol `C` |
 | method `C.M` | method symbol and case | frame symbol and jump |
 | loan path hint | `LiveBinding.path` | absent; used for replay |
-| cloneability | `[cloneable]` flag | static promise about a node |
 
 No source syntax tree or source identifier exists in the heap. The heap sees
 only continuation-level names, shapes, nodes, edges, and control cases.
@@ -50,29 +49,23 @@ earlier capture. It declares the continuation shape
 
     shape C { c₁ : μ₁; ...; cₙ : μₙ }
 
-with the declared cloneability markers. The shape order is the source capture
-order, so the lender-before-borrower requirement of `validate_shape` is met.
-The `[cloneable]` marker on a capture is retained as a slot promise; a slot's
-mode does not imply cloneability.
+The shape order is the source capture order, so the lender-before-borrower
+requirement of `validate_shape` is met.
 
 ### Method signatures and symbols
 
 A method declaration has a source name `M`, a receiver mode, parameter modes,
-and a persistent return mode ρ, optionally marked `[cloneable]`. The compiler
-canonicalizes the signature as:
+and a persistent return mode ρ. The compiler canonicalizes the signature as:
 
 - the ordered list for `self` and each parameter of
-  `(mode kind, lender position, cloneability flag)`;
-- the return mode kind; and
-- the return cloneability flag.
+  `(mode kind, lender position)`; and
+- the return mode kind.
 
 A lender position is `None` for a persistent slot, `-1` for the implicit
-`ret` slot, and otherwise the position of the earlier parameter. A cloneability
-flag is true exactly when the declaration carries `[cloneable]`; the mode does
-not affect it.
+`ret` slot, and otherwise the position of the earlier parameter.
 
-Equal signatures, including equal return cloneability, share one generated
-method symbol `m = %Mk`. The first declaration with that signature creates:
+Equal signatures share one generated method symbol `m = %Mk`. The first
+declaration with that signature creates:
 
     shape m {
         ret  : mutates;
@@ -83,7 +76,7 @@ method symbol `m = %Mk`. The first declaration with that signature creates:
 
     shape %Returnm {
         ret    : mutates;
-        result : ρ [cloneable when the return flag holds];
+        result : ρ;
     }
 
 The slots `self` and `argi` retain the canonical lender positions: an omitted
@@ -108,17 +101,15 @@ otherwise disjoint from source object names (source identifiers start with a
 letter or underscore).
 
 - `%Empty` has no slots. It is the reverse-mutator shape used after a pivot.
-- `%Unset` has no slots and is cloneable. It is the placeholder initially
-  stored in every call-site `retval` slot.
+- `%Unset` has no slots. It is the placeholder initially stored in every
+  call-site `retval` slot.
 - `%Mk` is a method symbol described above.
 - `%Returnm` is the return-frame shape described above.
 - `%Matchk` is a fresh match-frame symbol. Its slots are the active bindings at
-  the match point, expanded in lender-first order with their exact modes and
-  cloneability flags.
+  the match point, expanded in lender-first order with their exact modes.
 - `%Callk` is a fresh call-site return-continuation symbol. Its slots are the
   source bindings captured across the call, again lender-first, followed by a
-  persistent leaf slot `retval` with the method's return mode and effective
-  cloneability.
+  persistent leaf slot `retval` with the method's return mode.
 
 Every generated shape is validated when declared. Every generated symbol and
 every generated runtime name is fresh, so generated slots cannot collide with
@@ -129,8 +120,7 @@ source names that are still live.
 The compiler's static state is a triple `Σ = (Δ, ρ, π)`.
 
 - `Δ` is the target binding context: runtime names mapped to continuation
-  `Binding` records. It records mode, lender, optional symbol annotation, and
-  cloneability flag.
+  `Binding` records. It records mode, lender, and optional symbol annotation.
 - `ρ` is the source environment: source names in scope mapped to runtime names
   in `Δ`. Two source names can share a runtime name only when a `match` binder
   aliases its scrutinee. Consuming an affine runtime name removes all source
@@ -154,8 +144,8 @@ mutability/leaf rules.
 The source compiler maintains the following static invariants:
 
 - **S1 (binding validity).** `Δ` passes `validate_context`: modes and lenders
-  are well formed, lender chains are acyclic, cloneability flags are permitted
-  independently of modes, and mutable-loan ancestry is mutable.
+  are well formed, lender chains are acyclic, and mutable-loan ancestry is
+  mutable.
 - **S2 (environment correspondence).** Every runtime name in `ρ` is in `Δ`,
   and `ρ` maps each source name to the binding it currently denotes. Consuming
   an affine binding removes every source alias to its runtime name. Consuming
@@ -241,10 +231,8 @@ loan result is rejected.
 
 Inside a method with return mode ρ, both `return e` and an implicit final
 expression evaluate `e` with exact expected mode ρ and no lender. The resulting
-binding must be a persistent leaf after cleanup. If the method's return
-declaration is effectively cloneable, the result binding must already be
-flagged cloneable. The compiler cleans up every binding except `ret` and the
-result, then emits
+binding must be a persistent leaf after cleanup. The compiler cleans up every
+binding except `ret` and the result, then emits
 
     jump %Returnm.ret
 
@@ -273,7 +261,7 @@ compiler:
 
 For each arm `C -> t`, the compiler constructs an arm state in which the
 scrutinee slot `v` has symbol annotation `C` and all other bindings retain
-their modes, lenders, and flags. It emits symbol-recovery guesses for every
+their modes and lenders. It emits symbol-recovery guesses for every
 other binding that had a known symbol before the match, then compiles `t` and
 adds
 
@@ -282,7 +270,7 @@ adds
 The jump to the selector dispatches on the scrutinee's object symbol. If no arm
 matches, the continuation machine has no case and becomes stuck. Within a
 matching arm, slot selection such as `v.name` is an ordinary loan dereference;
-the captures are not moved out or cloned.
+the captures are not moved out or copied.
 
 ### `guess x is C; t`
 
@@ -320,9 +308,8 @@ After all operands have been evaluated, every prior result must still be in
 `Δ`; otherwise a later effect consumed an earlier operand and the construction
 is rejected. The compiler then emits one `ConstructOp` with the slot mapping.
 The target checker enforces that the selected bindings are distinct, are a
-disjoint union of complete lending trees, have matching modes and lenders, and
-satisfy every cloneable slot. The result is a fresh `mutates @ C` binding whose
-cloneability flag is exactly whether shape `C` is cloneable.
+disjoint union of complete lending trees, and have matching modes and lenders.
+The result is a fresh `mutates @ C` binding.
 
 ### Slot selection
 
@@ -344,15 +331,8 @@ so the result is spliced onto the persistent receiver. The result is a loan
 with mode `L` and lender equal to the receiver's runtime binding, and is checked
 against the original expected condition.
 
-### `clone`, `borrow`, `fix`, and `share`
+### `borrow`, `fix`, and `share`
 
-- `clone e` has mode `mutates`. It evaluates `e` without consuming, and if the
-  resulting mode is not already `borrows`, emits a temporary `borrows` loan.
-  It emits `clone` through that loan, then discards the temporary loan. A
-  source operand that was itself an unreferenced temporary is cleaned up after
-  cloning: a loan is discarded and a persistent leaf is dropped. The target
-  `clone` rule requires a leaf `borrows` loan flagged cloneable, so recursive
-  cloning copies the node rather than changing its ownership mode.
 - `borrow L from e` requires `L` to be a loan mode. It evaluates `e` without
   consuming, passes the expected mode to a slot selection if `e` is one, and
   emits a leaf borrower of `e` with mode `L`. If `e` was an unreferenced
@@ -360,13 +340,17 @@ against the original expected condition.
   borrower is spliced onto the temporary's lender.
 - `fix e` requires expected mode `shares`. It evaluates `e` with consumption,
   requires exact mode `mutates` with no lender, and emits `fix`. The target
-  rule requires a leaf persistent mutates binding flagged cloneable.
+  rule requires a leaf persistent mutates binding.
 - `share e` requires expected mode `shares`. It evaluates `e` with consumption,
   requires exact mode `borrows+shares`, and emits `share`. The target rule
   requires a leaf borrows+shares loan.
 
 The compiler does not expose a source `demote` operation. Read-only access to a
 mutable context is written as an explicit `borrow borrows from e`.
+
+There is no source `clone` operation. A program that needs copying defines an
+ordinary method such as `clone`; a higher-level language can give that method
+a uniform trait interface.
 
 ### `swap`
 
@@ -394,13 +378,11 @@ The compiler emits
 
 The target rule checks that the receiver is a leaf `borrows+mutates` loan with
 known symbol, that `s` is a persistent leaf slot, that the replacement is a
-leaf persistent binding of the same mode, and that the replacement is flagged
-cloneable when the slot or receiver is flagged. The displaced tree becomes
-`old`, with mode equal to the slot mode and a flag equal to the disjunction of
-the slot and receiver flags. If the receiver was a temporary loan, it is
+leaf persistent binding of the same mode. The displaced tree becomes `old`,
+with mode equal to the slot mode. If the receiver was a temporary loan, it is
 discarded after the swap; a persistent receiver used through an automatic loan
 remains a persistent binding in the caller. Thus `swap` does not require
-cloning the receiver or its captures.
+copying the receiver or its captures.
 
 ## Method calls
 
@@ -421,8 +403,7 @@ construction.
 
 Call setup is the largest composite lowering step. Its inputs are the selected
 method info, the evaluated receiver and arguments, and the current state. It
-first verifies that every operand is still live and has the required mode, and
-that every cloneable frame slot names a flagged binding.
+first verifies that every operand is still live and has the required mode.
 
 The call-frame slots are divided into three groups:
 
@@ -496,7 +477,7 @@ reverse binding, and emits
     jump m.self
 
 The method declaration compiled to `case m.self is C` is selected by the
-receiver's immutable object symbol. The receiver is not cloned or replaced.
+receiver's immutable object symbol. The receiver is not copied or replaced.
 
 ### Call-site return case
 
@@ -524,9 +505,8 @@ The swap needs no run-time shape check because the `ret` jump annotated the
 return continuation with `%Callk`, `out` inherits that annotation, and
 `%Callk` has a persistent leaf `retval` slot. The returned node keeps its
 identity and mode; only the `retval` binding is fresh in the resumed caller.
-Its cloneability flag is the method's declared return cloneability, and its
-symbol annotation is absent, so a caller needing the symbol must use `guess`
-or `match`.
+Its symbol annotation is absent, so a caller needing the symbol must use
+`guess` or `match`.
 
 ## Compiler implementation map
 
@@ -579,21 +559,20 @@ Suppose a source state `Σ = (Δ, ρ, π)` corresponds to a heap state and the
 compiler successfully runs a lowering branch from `Σ`. Then the resulting
 state `Σ′` has the same S1–S4 invariants, its `ρ′` maps exactly the
 source names still in scope to live bindings in `Δ′`, and the target
-configuration satisfies the target context, shape, symbol, cloneability,
-and path invariants.
+configuration satisfies the target context, shape, symbol, and path
+invariants.
 
 **Proof.** We check the cases that change the static state.
 
 - Variable lookup does not create an edge except when a consuming copyable loan
   is copied. In that case `CopyOp` adds a fresh leaf co-borrower with the same
-  mode, lender, symbol, flag, and path, leaving the original source binding
+  mode, lender, symbol, and path, leaving the original source binding
   untouched. A move removes aliases from `ρ` but creates no heap edge; the
   continuation callback cannot refer to a removed source name.
 - Construction evaluates operands without consuming them, so all prior results
   remain named. The final `ConstructOp` checks distinctness, modes, lenders,
-  cloneable slots, and whole-tree selection. It removes exactly the selected
-  trees and adds one fresh `mutates` binding with the object's symbol and shape
-  cloneability.
+  and whole-tree selection. It removes exactly the selected trees and adds one
+  fresh `mutates` binding with the object's symbol.
 - Slot selection emits `DerefOp` with the expected loan kind and a path step
   `(s, C)`. The target preconditions require a known source symbol, a loan
   source, a valid slot, and mutably-clear or leaf conditions. Discarding a
@@ -601,11 +580,11 @@ and path invariants.
   concatenates its path hints. For a persistent receiver, an explicit
   temporary borrow is created first, so the receiver remains a persistent edge
   and the result is a loan supported below it.
-- `borrow`, `copy`, `clone`, `fix`, `share`, and `swap` are target operations
+- `borrow`, `copy`, `fix`, `share`, and `swap` are target operations
   whose preconditions are exactly the source-side requirements checked before
-  emission. Their result bindings, flags, and symbol annotations are obtained
-  directly from `apply_op`; `swap` leaves the receiver binding in place and
-  replaces only the requested persistent leaf slot.
+  emission. Their result bindings and symbol annotations are obtained directly
+  from `apply_op`; `swap` leaves the receiver binding in place and replaces
+  only the requested persistent leaf slot.
 - `guess` adds no edge and only annotates the existing binding after the
   symbol was observed. When execution reaches the guarded continuation, the
   observed symbol is immutable, so any later use of the annotation is sound.
@@ -651,7 +630,7 @@ Lemma 2.
 - Slot selection emits a temporary borrow when the receiver is persistent, a
   `DerefOp` with the selected mode, and temporary-loan cleanup. The resulting
   binding is the selected borrower; its path hint is the single selected slot.
-- `clone`, `borrow`, `fix`, `share`, and `swap` each lower to the corresponding
+- `borrow`, `fix`, `share`, and `swap` each lower to the corresponding
   target operation after evaluating their operands in the required order. The
   target operation's preconditions are the exact preconditions stated in the
   lowering rule, so execution cannot fail partway through the composition.
@@ -670,7 +649,7 @@ For every compiled method call, (a) the invocation frame constructed in the
 call setup realizes the selected method symbol's shape, (b) the following
 `jump m.self` has a matching method case for the receiver symbol known at the
 source call, and (c) the call-site return case is accepted from `%Returnm` and
-resumes with the method's return mode and cloneability.
+resumes with the method's return mode.
 
 **Proof.**
 
@@ -682,39 +661,37 @@ descendant from being left behind. `ret`-supported loans are rebuilt from
 `ret` by fresh borrows and dereferences, with every replay checked by
 `apply_op`; the captured `retval` placeholder is a valid persistent leaf. The
 final binding-set checks ensure that the frame mapping names every slot exactly
-once, and `ConstructOp` validates distinctness, lenders, modes, and cloneable
-slots. Thus the frame node has symbol `m` and realizes shape `m`. Pivoting into
-it changes the mutator but does not change its outgoing edges; dropping the
-`%Empty` reverse binding is valid because it is a leaf.
+once, and `ConstructOp` validates distinctness, lenders, and modes. Thus the
+frame node has symbol `m` and realizes shape `m`. Pivoting into it changes the
+mutator but does not change its outgoing edges; dropping the `%Empty` reverse
+binding is valid because it is a leaf.
 
 **(b) Jump.** The source compiler selected `m` from the object name `C` that
 the receiver's known symbol establishes. By S4 that symbol is `C` at run time.
 The compiler generated `case m.self is C`, so the jump `m.self` selects it.
 The `self` slot has the receiver's declared mode and target identity; the jump
-does not clone or inspect captures.
+does not copy or inspect captures.
 
 **(c) Return case.** The method return rule cleans up the invocation binding
 forest to exactly `ret` and `result`, with the result in the method's return
-mode and flagged cloneable when required. The `%Returnm.ret` jump therefore
-has a realization with selector `ret`, whose target symbol is the fresh
-`%Callk` generated for this call site. In the generated case, the initial
-context annotates `ret` with `%Callk`; borrowing it as `borrows+mutates`
-produces `out`, and `swap out at retval with result` is accepted because
-`%Callk` has a persistent leaf `retval` of the return mode and cloneability.
-The placeholder drop is valid because `%Unset` has no slots and is flaggable
-as cloneable; the output loan is then discarded. The pivot through `ret`
-restores the captured bindings as the caller's forest, and the resumed source
-environment is exactly the subset of the old environment represented by those
-captures. Captured path hints and symbol annotations are restored; discarded
-caller loans are no longer in `ρ`. A captured hint remains sound across the
-call: a mutable callee loan can enter the captured forest only through a
-return-supported mutable root, and H4/H5 place any overlapping active caller
-loan below that root, where the mutable-tree check consumes or rejects it
-before capture. Read-only return-supported roots permit no mutation, and
-persistent call operands leave the caller forest altogether. Hence no slot
-crossed by a restored hint can be changed by the call. The result is the fresh
-`retval` binding, so it has no symbol annotation but does have the declared
-mode and cloneability. ∎
+mode. The `%Returnm.ret` jump therefore has a realization with selector `ret`,
+whose target symbol is the fresh `%Callk` generated for this call site. In the
+generated case, the initial context annotates `ret` with `%Callk`; borrowing
+it as `borrows+mutates` produces `out`, and `swap out at retval with result`
+is accepted because `%Callk` has a persistent leaf `retval` of the return
+mode. The placeholder drop is valid because `%Unset` has no slots; the output
+loan is then discarded. The pivot through `ret` restores the captured
+bindings as the caller's forest, and the resumed source environment is exactly
+the subset of the old environment represented by those captures. Captured
+path hints and symbol annotations are restored; discarded caller loans are no
+longer in `ρ`. A captured hint remains sound across the call: a mutable callee
+loan can enter the captured forest only through a return-supported mutable
+root, and H4/H5 place any overlapping active caller loan below that root,
+where the mutable-tree check consumes or rejects it before capture. Read-only
+return-supported roots permit no mutation, and persistent call operands leave
+the caller forest altogether. Hence no slot crossed by a restored hint can be
+changed by the call. The result is the fresh `retval` binding, so it has no
+symbol annotation but does have the declared mode. ∎
 
 ### Lemma 5: method bodies and branches preserve correspondence
 
@@ -748,14 +725,14 @@ verifies every shape, case, jump, and entry command. ∎
 
 For any source program accepted by the checker, every source execution step is
 realized by a permitted continuation-calculus step (or finite composite of
-such steps), H1–H5 and I2–I3 are preserved, no heap primitive precondition
+such steps), H1–H5 are preserved, no heap primitive precondition
 can fail during execution, and no accepted source run can get stuck except at
 an explicit source `guess` whose symbol assertion is false or a `match` with
 no case for the run-time discriminant.
 
 **Proof.** By Theorem 1 the generated continuation program is accepted by the
 continuation loan checker, whose soundness theorem applies. The entry empty
-heap and empty mutator forest satisfy H1–H5 and I2–I3 vacuously. By Lemma 5,
+heap and empty mutator forest satisfy H1–H5 vacuously. By Lemma 5,
 execution of every source reduction corresponds to execution of the generated
 command from the same heap configuration and target context. The only target
 operations that can get stuck at run time are `GuessOp` and a missing jump
@@ -765,7 +742,7 @@ guesses are sound by S4 (they recover a previously observed immutable symbol),
 and method returns have a generated case at every call site. A `match` jump
 can be missing a case because the source checker does not require exhaustive
 matches. Every other target command is statically checked by Lemma 1 and the
-continuation loan checker, including all composite construction, clone, drop,
+continuation loan checker, including all composite construction, drop,
 call setup, and return-swap steps. Hence all heap preconditions are met, and
 the heap and continuation invariants are preserved. ∎
 
@@ -795,11 +772,6 @@ incomplete and has explicit static restrictions:
   symbol. Missing object methods are compile-time errors, while a missing match
   arm or a wrong explicit guess is a run-time stuck state. Match exhaustiveness
   and a richer method-resolution type system are future work.
-- **Cloneability is a shallow promise.** Slots and return declarations carry
-  explicit cloneability obligations, independently of their modes. The
-  compiler does not infer deep payload cloneability from data types; a future
-  type checker must validate the source annotations that justify these
-  promises.
 - **No ground values, arithmetic, or general coroutine scheduling.** These are
   deferred to later levels. Returns are persistent-only, and call-local loans
   cannot escape a method return. `demote` exists in the continuation calculus

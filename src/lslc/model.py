@@ -46,28 +46,21 @@ class Mode:
 class CaptureDecl:
     name: str
     mode: Mode
-    cloneable_marker: bool = False
 
 
 @dataclass(frozen=True)
 class ParamDecl:
     name: str
     mode: Mode
-    cloneable_marker: bool = False
 
 
 @dataclass(frozen=True)
 class ReturnDecl:
     mode: Mode
-    cloneable_marker: bool = False
 
     def __post_init__(self) -> None:
         if not self.mode.is_persistent:
             raise ValueError("method return modes must be persistent")
-
-    @property
-    def cloneable(self) -> bool:
-        return self.cloneable_marker
 
 
 class Expr:
@@ -96,11 +89,6 @@ class MethodCall(Expr):
 class SlotAccess(Expr):
     receiver: Expr
     slot: str
-
-
-@dataclass(frozen=True)
-class Clone(Expr):
-    source: Expr
 
 
 @dataclass(frozen=True)
@@ -181,7 +169,6 @@ class MethodDecl:
     params: tuple[ParamDecl, ...]
     return_decl: ReturnDecl
     body: Term
-    self_cloneable_marker: bool = False
 
 
 @dataclass(frozen=True)

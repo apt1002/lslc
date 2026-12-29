@@ -829,3 +829,20 @@
   preservation proofs from I1–I3 to I2–I3. Added regressions showing that a
   shared binding without a flag is not cloneable and that `fix` preserves a
   true flag.
+
+### Removing built-in clone (the `no-clone` experiment)
+
+- Continued on branch `no-clone` by removing the built-in `clone` operation
+  and cloneability annotations from the continuation calculus, lambda
+  calculus, source checker, compiler, and their proofs. In this experiment,
+  cloning is supplied above these levels, for example by ordinary source
+  methods standing in for a `Clone` trait.
+- Retained the reusable recursive clone and drop construction in
+  `docs/clone-drop.md` and the heap model's primitive payload-copy operation.
+  They are a heap-level library and implementation mechanism for a higher
+  level that chooses to define cloning; they are no longer exposed as a
+  built-in operation of either higher-level calculus.
+- Made `clone` an ordinary, non-reserved source method name and rewrote source
+  tests that relied on the built-in operation. Method-signature identity now
+  contains only modes, lender positions, and the return mode, so it no longer
+  varies with cloneability flags.
