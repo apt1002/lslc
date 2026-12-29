@@ -46,12 +46,10 @@ only continuation-level names, shapes, nodes, edges, and control cases.
 For a source object declaration with capture binders `c₁; ...; cₙ`, for
 example `object C (*c₁; &c₂ from c₁)`, the compiler validates that capture
 names are distinct, none is `self`, and every loan lender is an earlier
-capture. It declares the continuation shape
-
-    shape C { c₁ : μ₁; ...; cₙ : μₙ }
-
-The shape order is the source capture order, so the lender-before-borrower
-requirement of `validate_shape` is met.
+capture. It declares the continuation shape for `C` using the same slot order
+and the concrete prefix markers of the continuation calculus. The shape order
+is the source capture order, so the lender-before-borrower requirement of
+`validate_shape` is met.
 
 ### Method signatures and symbols
 
@@ -68,23 +66,14 @@ lenders such as `&self from self` or `&x from pᵢ` are rejected, so no lender
 position appears in the signature.
 
 Equal signatures share one generated method symbol `m = %Mk`. The first
-declaration with that signature creates:
-
-    shape m {
-        ret  : mutates;
-        self : μ_self;
-        arg0 : μ_0;
-        ...
-    }
-
-    shape %Returnm {
-        ret    : mutates;
-        result : ρ;
-    }
-
-For each slot `self` or `argi`, a persistent source mode is placed directly in
-the shape and a loan source mode gets lender `ret`. Since `ret` is the first
-slot and has mode `mutates`, `validate_shape` accepts every such loan slot.
+declaration with that signature creates a method-frame shape with `*ret` as
+its first slot, followed by `self` and `arg0`, ..., using each source mode
+prefix and adding `from ret` to every loan slot. It also creates a
+return-frame shape `%Returnm` with `*ret` and a slot `result` carrying the
+return prefix. For each slot `self` or `argi`, a persistent source mode is
+placed directly in the shape and a loan source mode gets lender `ret`. Since
+`ret` is the first slot and has mode `mutates`, `validate_shape` accepts every
+such loan slot.
 
 Every object-independent `(M, signature)` pair has exactly one method symbol.
 For each object `C` declaring a method with that signature, the compiler adds
@@ -323,10 +312,11 @@ symbol `C`, and resolves `s` in shape `C`.
 
 If the receiver is already a loan, the compiler emits
 
-    let r = deref e at s as L
+    let r = <loan-prefix>e.s
 
-with expected mode `L`, and records path hint `[(s, C)]` for `r`. If `e` was
-an unreferenced temporary loan, the compiler discards it, splicing `r` onto its
+for the expected loan mode `L`--for example, `let r = &*e.s` when `L` is
+`borrows+mutates`--and records path hint `[(s, C)]` for `r`. If `e` was an
+unreferenced temporary loan, the compiler discards it, splicing `r` onto its
 lender. If the receiver is persistent, the compiler first emits a temporary
 receiver loan: `borrows+mutates` for a mutable dereference and `borrows`
 otherwise; it dereferences that loan, then discards the temporary receiver loan
@@ -482,7 +472,7 @@ For every call, the compiler generates a fresh return-continuation case
 Its initial target context is the initial context of shape `%Returnm`, with
 `ret` annotated `@ %Callk` because it is the selector. The resumption performs:
 
-1. `borrow borrows+mutates from ret` to obtain a temporary output loan `out`;
+1. `let out = &*ret` to obtain a temporary output loan `out`;
 2. `swap out at retval with result`, storing the method result in the return
    continuation's persistent `retval` slot and producing the `%Unset`
    placeholder as the displaced value;

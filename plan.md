@@ -39,6 +39,10 @@ Repository layout:
 - [done] Settle method-call and return lowering using invocation frames and a
   persistent `retval` slot on each return continuation; see
   `docs/lambda-calculus.md`.
+- [done] Use prefix mode markers in continuation-calculus shapes and commands,
+  and move compiler-generated continuation-local names to `~` so `$` denotes
+  sharing; see `docs/continuations.md`, `docs/compiler.md`, and
+  `agent-log.md`.
 - [todo] Revisit return lowering if a simpler protocol than the persistent
   `retval` slot emerges; see `docs/lambda-calculus.md`.
 - [todo] Turn the witness's illustrative ground data into a settled

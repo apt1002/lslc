@@ -107,13 +107,15 @@ exists, execution is stuck. The heap invariants still hold in a stuck state.
 A shape declaration has the concrete form
 
     shape %resume {
-        cont   : mutates;
-        part   : borrows from cont;
-        shared : shares;
+        *cont;
+        &part from cont;
+        $shared;
     }
 
 Each symbol has at most one shape, and its slot names are distinct. In this
-example the slots are `cont`, `part`, and `shared`.
+example the slots are `cont`, `part`, and `shared`. The slot prefixes denote
+the five modes (`*` mutates, `$` shares, `&` borrows, `&*` borrows+mutates,
+and `&$` borrows+shares).
 
 Each slot has a mode; a slot is **persistent** exactly when its mode is
 `mutates` or `shares`, otherwise it is a loan.
@@ -129,10 +131,10 @@ mode `mutates` or `borrows+mutates`.
 A **binding forest** is a finite lending forest Δ of names, each with a mode,
 an optional lender name, and an optional symbol annotation `@ τ`. For example:
 
-    Δ = r : mutates @ %Branch,
-        x : borrows from r @ %Branch,
-        y : shares @ %Leaf,
-        z : borrows from y @ %Leaf
+    Δ = *r @ %Branch,
+        &x from r @ %Branch,
+        $y @ %Leaf,
+        &z from y @ %Leaf
 
 A binding annotated `@ τ` asserts that its target node has symbol τ; without
 an annotation the symbol is unknown.
@@ -184,22 +186,24 @@ The concrete command grammar is deliberately small:
       | op; command
       | jump τ.s
 
-    e  ::= borrow L from y
+    e  ::= &y | &*y | &$y
+         | &y.s | &*y.s | &$y.s
          | copy y
-         | deref y at s as L
          | swap y at s with z
 
     op ::= demote y
          | fix y
-         | share y
+         | $y
          | guess y is τ
          | pivot y as z is τ
          | discard y
          | drop y
 
-Here L is an explicit loan mode, s is a slot name, τ is a symbol, and x, y,
-and z are local names. There are no expressions, conditionals, or recursion in
-the primitive syntax.
+Here the `&` prefixes select `borrows`, `borrows+mutates`, and
+`borrows+shares`; a trailing `.s` selects slot s by dereferencing y, while
+`&y` borrows y itself. Also, s is a slot name, τ is a symbol, and x, y, and z
+are local names. There are no expressions, conditionals, or recursion in the
+primitive syntax.
 
 #### Jumps and guesses
 
@@ -234,7 +238,7 @@ For example, if `f` is a `mutates` binding, `p` is a `borrows` borrower of
 
 builds a `%resume` node by moving the whole `f` tree, including `p`, and the
 whole `s` tree into the fresh node, yielding
-`c : mutates @ %resume`.
+`*c @ %resume`.
 
 #### Slot swaps
 
@@ -255,9 +259,8 @@ other slot or lending relation moves.
 Except for `swap`, described above, the expression and operation forms above
 denote the corresponding heap primitive from [`heap.md`](heap.md). Modes are
 always written explicitly; none are inferred. For example,
-`let p = borrow borrows from r` creates a read-only loan below the leaf
-binding `r`, and `let p₁ = deref p₀ at left as borrows+mutates` dereferences
-a mutable loan.
+`let p = &r` creates a read-only loan below the leaf binding `r`, and
+`let p₁ = &*p₀.left` dereferences a mutable loan.
 
 The `discard` and `drop` operations are explicit cleanup instructions. `discard`
 removes a loan, splicing any loan borrowers onto its lender; `drop` removes a
@@ -350,22 +353,22 @@ named by the slots of shape(σ), while m's remaining lending forest realizes
 shape(τ) and becomes the slot forest of m as a node of symbol τ. The name z is
 fresh and is not used by shape(σ), so z can itself be used for a reverse pivot.
 
-For example, suppose `shape %Frame` has one slot `local : mutates`, and
-`shape %Saved` has one slot `state : mutates`. If the current context has a
-persistent binding `v : mutates` and a leaf persistent binding
-`y : mutates @ %Saved` targeting u, then the singleton lending forest {v}
+For example, suppose `shape %Frame` has one slot `*local`, and
+`shape %Saved` has one slot `*state`. If the current context has a
+persistent binding `*v` and a leaf persistent binding `*y @ %Saved` targeting
+u, then the singleton lending forest {v}
 realizes shape(`%Frame`) and
 
     pivot y as saved is %Frame;
 
 is accepted. It makes u the mutator, exposes u's `state` slot as
-`state`, and adds `saved : mutates @ %Frame` pointing to the old mutator,
+`state`, and adds `*saved @ %Frame` pointing to the old mutator,
 whose `local` slot is the old binding `v`. Executing
 
     pivot saved as old is %Saved;
 
 reverses the operation: the old mutator becomes the mutator again, its `local`
-slot becomes `local`, and `old : mutates @ %Saved` points to u.
+slot becomes `local`, and `*old @ %Saved` points to u.
 
 ### Jumps
 
@@ -469,24 +472,25 @@ The judgement is syntax-directed. After each nonterminal statement, the rest of
 the command is checked in the updated Δ. The rules are:
 
 - **Construction.** The selected bindings must satisfy the node-construction
-  rule above. Remove them and add a fresh binding `x : mutates @ τ`.
-- **Borrow.** `let x = borrow L from y` requires y to be a leaf persistent
-  binding or a leaf loan, and the modes of y and L must be permitted by the
-  heap borrowing or reborrowing rule. Add a fresh leaf borrower `x : L` of y,
-  with `sym(x) = sym(y)`.
+  rule above. Remove them and add a fresh binding `*x @ τ`.
+- **Borrow.** `let x = &y`, `let x = &*y`, or `let x = &$y` requires y to be a
+  leaf persistent binding or a leaf loan, and the selected loan mode must be
+  permitted from y by the heap borrowing or reborrowing rule. Add a fresh leaf
+  borrower x of y with that mode, and with `sym(x) = sym(y)`.
 - **Copy.** `let x = copy y` requires y to be a leaf `borrows` or
   `borrows+shares` loan. Add a leaf co-borrower x with y's mode and lender,
   with `sym(x) = sym(y)`. The source y remains a leaf.
-- **Dereference.** `let x = deref y at s as L` requires y to be a loan
-  annotated `@ τ`, and shape(τ) to have slot s. The modes of y and s and their
-  mutably-clear or leaf conditions must satisfy the heap dereference rule for
-  L. Add a borrower `x : L` of y with no symbol annotation.
+- **Dereference.** `let x = &y.s`, `let x = &*y.s`, or `let x = &$y.s`
+  requires y to be a loan annotated `@ τ`, and shape(τ) to have slot s. The
+  selected loan mode, the modes of y and s, and their mutably-clear or leaf
+  conditions must satisfy the heap dereference rule. Add a borrower x of y
+  with the selected mode and no symbol annotation.
 - **Swap.** `let x = swap y at s with z` requires y to be a leaf
   `borrows+mutates` binding annotated `@ τ`, and s to be a persistent leaf
   slot of shape(τ), with mode μ. It also requires z to be a leaf persistent
-  binding of mode μ. Remove z and add a fresh binding `x : μ` with no symbol
-  annotation. Binding y is unchanged.
-- **Demotion, fix, and share.** Each requires the corresponding heap
+  binding of mode μ. Remove z and add a fresh binding x of mode μ with no
+  symbol annotation. Binding y is unchanged.
+- **Demotion, fix, and `$`.** Each requires the corresponding heap
   primitive's precondition and makes the same change to y, preserving y's
   symbol annotation.
 - **Discard.** `discard y` requires a loan binding. Remove y, splice its
@@ -503,7 +507,7 @@ the command is checked in the updated Δ. The rules are:
   there must be a realization π with Γ ⊨_π τ. The new context contains
   bindings named by the slots of shape(σ), with their declared modes and
   lenders and no symbol annotations, together with the fresh persistent
-  binding `z : mutates @ τ`.
+  binding `*z @ τ`.
 - **Jump.** `jump τ.s` requires s to be a slot of shape(τ) and
   Δ ⊨_π τ for some π. It is terminal. On observing the target symbol σ of
   binding π(s), it enters `case τ.s is σ` in its initial context; if there
@@ -526,7 +530,7 @@ only at a wrong `guess` or a missing jump case.
 
 **Symbol and correspondence invariants.** Construction annotates its fresh
 binding with τ, borrow and copy copy the source annotation, dereference adds
-none, and demote, fix, and share retain it. Discard and drop preserve or
+none, and demote, fix, and `$` retain it. Discard and drop preserve or
 remove annotations with their bindings; swap removes z and adds x without an
 annotation while leaving y's annotation intact; guess succeeds only after
 observing τ. A jump annotates its selector with the observed symbol and
@@ -581,28 +585,28 @@ and, once the checker accepts them, these operations cannot fail at run time.
 Define the tree, run-time path, and control-flow symbols with shapes:
 
     shape %Branch {
-        left  : mutates;
-        right : mutates;
+        *left;
+        *right;
     }
 
     shape %Leaf { }
 
-    shape %LEFT  { tail : mutates; }
-    shape %RIGHT { tail : mutates; }
+    shape %LEFT  { *tail; }
+    shape %RIGHT { *tail; }
     shape %NIL   { }
 
     shape %Walk {
-        tree   : mutates;
-        focus  : borrows+mutates from tree;
-        path   : mutates;
-        cursor : borrows from path;
-        cont   : mutates;
+        *tree;
+        &*focus from tree;
+        *path;
+        &cursor from path;
+        *cont;
     }
 
     shape %Done {
-        tree : mutates;
-        path : mutates;
-        cont : mutates;
+        *tree;
+        *path;
+        *cont;
     }
 
 The symbols `%Walk` and `%Done` are control-flow symbols: they name shapes
@@ -622,8 +626,8 @@ may contain arbitrarily many nodes in subtrees not on the chosen path, and
 the path may have any run-time length. Start the walk with two loans and a
 dispatch on the first path node:
 
-    let focus = borrow borrows+mutates from r;
-    let cursor = borrow borrows from p;
+    let focus = &*r;
+    let cursor = &p;
     jump %Walk.cursor;
 
 Here Δ realizes shape(`%Walk`) by mapping its `tree`, `path`, and `cont`
@@ -635,18 +639,18 @@ established explicitly in each case:
 
     case %Walk.cursor is %LEFT {
         guess focus is %Branch;
-        let focus′ = deref focus at left as borrows+mutates;
+        let focus′ = &*focus.left;
         discard focus;
-        let cursor′ = deref cursor at tail as borrows;
+        let cursor′ = &cursor.tail;
         discard cursor;
         jump %Walk.cursor;
     }
 
     case %Walk.cursor is %RIGHT {
         guess focus is %Branch;
-        let focus′ = deref focus at right as borrows+mutates;
+        let focus′ = &*focus.right;
         discard focus;
-        let cursor′ = deref cursor at tail as borrows;
+        let cursor′ = &cursor.tail;
         discard cursor;
         jump %Walk.cursor;
     }

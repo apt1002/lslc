@@ -705,14 +705,20 @@ def check_continuation_program(program: ContProgram) -> None:
     check_command(program, {}, program.entry)
 
 
-def _format_mode(mode: Mode) -> str:
-    if mode.lender is None:
-        return mode.kind.value
-    return f"{mode.kind.value} from {mode.lender}"
+_MODE_PREFIXES = {
+    ModeKind.MUTATES: "*",
+    ModeKind.SHARES: "$",
+    ModeKind.BORROWS: "&",
+    ModeKind.BORROWS_MUTATES: "&*",
+    ModeKind.BORROWS_SHARES: "&$",
+}
 
 
 def _format_slot(slot: SlotDecl) -> str:
-    return f"{slot.name} : {_format_mode(slot.mode)};"
+    prefix = _MODE_PREFIXES[slot.mode.kind]
+    if slot.mode.lender is None:
+        return f"{prefix}{slot.name};"
+    return f"{prefix}{slot.name} from {slot.mode.lender};"
 
 
 def _format_op(op: Op) -> str:
@@ -720,14 +726,13 @@ def _format_op(op: Op) -> str:
         body = "; ".join(f"{slot} = {name}" for slot, name in op.slots)
         return f"let {op.result} = {op.symbol} {{ {body} }};"
     if isinstance(op, BorrowOp):
-        return f"let {op.result} = borrow {op.kind.value} from {op.lender};"
+        prefix = _MODE_PREFIXES[op.kind]
+        return f"let {op.result} = {prefix}{op.lender};"
     if isinstance(op, CopyOp):
         return f"let {op.result} = copy {op.source};"
     if isinstance(op, DerefOp):
-        return (
-            f"let {op.result} = deref {op.source} at {op.slot} "
-            f"as {op.kind.value};"
-        )
+        prefix = _MODE_PREFIXES[op.kind]
+        return f"let {op.result} = {prefix}{op.source}.{op.slot};"
     if isinstance(op, SwapOp):
         return (
             f"let {op.result} = swap {op.receiver} at {op.slot} "
@@ -738,7 +743,7 @@ def _format_op(op: Op) -> str:
     if isinstance(op, FixOp):
         return f"fix {op.name};"
     if isinstance(op, ShareOp):
-        return f"share {op.name};"
+        return f"${op.name};"
     if isinstance(op, GuessOp):
         return f"guess {op.name} is {op.symbol};"
     if isinstance(op, PivotOp):

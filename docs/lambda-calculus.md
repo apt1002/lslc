@@ -402,23 +402,14 @@ pointer operations and does not depend on the size of the containing object.
 At a call of method `M` with receiver mode `μ_s`, parameter modes `μ₁`, ...,
 `μₙ`, and return mode `ρ`, let `m` be the method symbol for that
 `(M, signature)` pair. The compiler gives the call-frame shape the symbol `m`
-and produces the equivalent shape
-
-    shape m {
-        ret  : mutates;
-        self : μ_s;
-        p₁   : μ₁;
-        ...
-        pₙ   : μₙ;
-    }
-
-where `ret` points persistently to the compiler-generated return
-continuation. The slots after `ret` are the method parameters, including
-`self`. Every loan slot borrows directly from `ret`; none borrows from
-`self`, another parameter, or a slot inside a parameter's tree. Across a
-method signature, a loan binder is written without a `from` clause and borrows
-from `ret`; the compiler records that lender in the invocation shape. A loan
-slot whose mode is `borrows+mutates` is affine.
+and gives its first slot the prefix form `*ret`, pointing persistently to the
+compiler-generated return continuation. The remaining slots are the method
+parameters, including `self`, written with their declared mode prefixes and
+with `from ret` on every loan slot. No slot borrows from `self`, another
+parameter, or a slot inside a parameter's tree. Across a method signature, a
+loan binder is written without a `from` clause and borrows from `ret`; the
+compiler records that lender in the invocation shape. A loan slot whose mode
+is `borrows+mutates` is affine.
 
 Before the pivot, the source-level call must supply a receiver and arguments
 compatible with those slot modes. Persistent slots are moved or shared into
@@ -446,15 +437,15 @@ of the method's return mode `ρ`, then discards or drops every other method
 binding, including all loans supported by `ret`. This leaves only `ret` and
 the result, so in particular `ret` is a leaf. It then emits
 `jump %Return_m.ret`, where `%Return_m` is a compiler-generated shape whose
-slots are `ret : mutates` and `result : ρ`, using the realization that names
-the result `result`. The jump dispatches on the return
-continuation's symbol and annotates `ret` with that symbol.
+first slot is `*ret` and whose second slot is `result` with mode `ρ`, using
+the realization that names the result `result`. The jump dispatches on the
+return continuation's symbol and annotates `ret` with that symbol.
 
 For each call site, the compiler generates a case for this jump. After the
-jump, the case executes `borrow borrows+mutates from ret`, obtaining an output
-loan `out` to the return continuation that inherits `ret`'s symbol annotation,
-and then executes `swap out at retval with result`. Because the annotation is
-known, the shape check and swap are statically checked. The swap stores the
+jump, the case executes `let out = &*ret`, obtaining an output loan `out` to
+the return continuation that inherits `ret`'s symbol annotation, and then
+executes `swap out at retval with result`. Because the annotation is known,
+the shape check and swap are statically checked. The swap stores the
 result in the caller's `retval` slot and returns the `%Unset` placeholder; the
 case drops the placeholder and discards `out`. It then pivots through `ret`
 into the return continuation, using a compiler-generated empty shape for the
@@ -462,7 +453,7 @@ old method frame, drops the fresh reverse binding, and continues with the call
 site's continuation. The continuation's captures and `retval` are now bindings
 of the new mutator, and the result has retained its node identity and mode.
 
-The return continuation is always uniquely owned: `ret : mutates` makes it the
+The return continuation is always uniquely owned: `*ret` makes it the
 target of the only persistent incoming edge by H2, H1 and H3 preclude loans to
 it from other nodes, and the leaf rule requires any local loan supported by
 `ret` to be discarded before `ret` is used. Creating `out` only after that

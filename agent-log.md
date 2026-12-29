@@ -919,3 +919,18 @@
   `~` (`~t1`, `~retval1`). Continuation symbols continue to start with `%`.
 - This frees `$` to denote `shares` and the `share` operation in concrete
   continuation syntax without making generated local names ambiguous.
+
+### Prefix mode markers in continuation syntax
+
+- Replaced explicit continuation-calculus mode annotations with the same
+  prefix markers used by the lambda calculus: `*y` for `mutates`, `$y` for
+  `shares`, `&y` for `borrows`, `&*y` for `borrows+mutates`, and `&$y` for
+  `borrows+shares`.
+- Shapes now spell slots as `*cont;`, `&part from cont;`, `$shared;`, and so
+  on. Root loans use `let x = &y;`, `let x = &*y;`, or `let x = &$y;`;
+  dereferences use `let x = &y.s;`, `let x = &*y.s;`, or `let x = &$y.s;`.
+  The `share y` operation is written `$y;`.
+- Updated the continuation formatter and its tests, the continuation and
+  compiler specifications, the embedded continuation examples in the lambda
+  calculus document, and the temporary-local sigil regression test so that
+  `$` is not rejected when it legitimately denotes sharing.
