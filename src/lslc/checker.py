@@ -300,6 +300,11 @@ class SourceChecker:
                 continue
             current = state.bindings[name].binding
             if current.symbol is not None:
+                if current.symbol != wanted:
+                    raise self.fail(
+                        f"symbol recovery expected {wanted!r} "
+                        f"for {name!r}, found {current.symbol!r}"
+                    )
                 continue
             op = GuessOp(name, wanted)
             state = self._emit(
@@ -760,7 +765,7 @@ class SourceChecker:
                 return self._eval_expr(
                     term.expr,
                     state,
-                    Expected(),
+                    Expected(persistent_only=True),
                     consume=True,
                     finish=lambda value, next_state: self._finish_program(
                         next_state, ops=[]
