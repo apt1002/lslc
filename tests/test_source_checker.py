@@ -317,12 +317,13 @@ def test_parameter_forwarding_and_move_semantics() -> None:
         + """
         object Box (x : mutates) {
           fn m(self : mutates,
-               p : borrows from self) : mutates {
+               p : borrows) : mutates {
             return Nil()
           }
         }
         let b : mutates = Box(Nil());
-        let r : mutates = b.m(b);
+        let c : mutates = Box(Nil());
+        let r : mutates = b.m(c);
         r
         """
     )
@@ -330,9 +331,9 @@ def test_parameter_forwarding_and_move_semantics() -> None:
         BASE
         + """
         object Box (x : mutates) {
-          fn use(self : borrows+mutates,
-                 x : borrows from self,
-                 y : borrows from self) : mutates {
+          fn use(self : borrows,
+                 x : borrows,
+                 y : borrows) : mutates {
             return Nil()
           }
         }
@@ -344,40 +345,34 @@ def test_parameter_forwarding_and_move_semantics() -> None:
     )
 
 
-def test_return_supported_reconstruction_paths() -> None:
+def test_direct_return_supported_loan_reconstruction() -> None:
     compile_ok(
         """
         object Nil () { }
-        object Box (f : mutates; other : mutates) {
-          fn use(self : borrows+mutates,
-                 target : borrows+mutates from self) : mutates {
+        object Box (f : mutates; other : mutates) { }
+        object Driver () {
+          fn use(self : mutates,
+                 target : borrows+mutates) : mutates {
             let y : borrows+mutates from target = borrow borrows+mutates from target;
             drop y;
             return Nil()
           }
         }
-        object Driver (root : mutates) {
-          fn go(self : borrows+mutates) : mutates {
-            let r : borrows+mutates from self = borrow borrows+mutates from self;
-            let box : borrows+mutates from r = borrow borrows+mutates from r.root;
-            guess box is Box;
-            let target : borrows+mutates from box = borrow borrows+mutates from box.f;
-            return box.use(target)
-          }
-        }
         let box : mutates = Box(Nil(), Nil());
-        let driver : mutates = Driver(box);
-        let res : mutates = driver.go();
-        res
+        let q1 : borrows+mutates from box = borrow borrows+mutates from box.f;
+        let q2 : borrows+mutates from q1 = borrow borrows+mutates from q1;
+        let driver : mutates = Driver();
+        let r : mutates = driver.use(q2);
+        r
         """
     )
     compile_ok(
         """
         object Nil () { }
         object Box (a : mutates; b : mutates) {
-          fn use(self : borrows+mutates,
-                 x : borrows from self,
-                 y : borrows from self) : mutates {
+          fn use(self : borrows,
+                 x : borrows,
+                 y : borrows) : mutates {
             return Nil()
           }
         }
@@ -393,7 +388,7 @@ def test_return_supported_reconstruction_paths() -> None:
         object Nil () { }
         object S (f : shares) {
           fn m(self : borrows+shares,
-               other : borrows+shares from self) : shares {
+               other : borrows+shares) : shares {
             return share other
           }
         }
@@ -402,23 +397,6 @@ def test_return_supported_reconstruction_paths() -> None:
         let s : shares = fix s0;
         let q : borrows+shares from s = borrow borrows+shares from s;
         let r : shares = s.m(q);
-        r
-        """
-    )
-    compile_ok(
-        BASE
-        + """
-        object Box (x : mutates) {
-          fn m(self : borrows+mutates,
-               a : borrows+mutates from self,
-               b : borrows+mutates from a) : mutates {
-            return Nil()
-          }
-        }
-        let bx : mutates = Box(Nil());
-        let q1 : borrows+mutates from bx = borrow borrows+mutates from bx;
-        let q2 : borrows+mutates from q1 = borrow borrows+mutates from q1;
-        let r : mutates = bx.m(q1, q2);
         r
         """
     )
@@ -486,7 +464,7 @@ def test_method_result_symbol_requires_guess_or_match() -> None:
             BASE
             + "object A () { fn m(self : borrows from self) : mutates"
             + " { return Nil() } }\nNil()",
-            "self cannot name",
+            "method loans must borrow from the return continuation",
         ),
         (
             BASE
@@ -496,9 +474,9 @@ def test_method_result_symbol_requires_guess_or_match() -> None:
         ),
         (
             BASE
-            + "object A () { fn m(self : mutates, x : borrows from y,"
-            + " y : mutates) : mutates { return Nil() } }\nNil()",
-            "non-earlier parameter",
+            + "object A () { fn m(self : mutates, x : borrows from self)"
+            + " : mutates { return Nil() } }\nNil()",
+            "method loans must borrow from the return continuation",
         ),
         (BASE + "Nope()", "unknown object"),
         (BASE + "x", "unknown variable"),
@@ -793,35 +771,17 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (x : mutates) {
-          fn m(self : borrows+mutates,
-               a : borrows+mutates from self,
-               b : borrows+mutates from self) : mutates {
-            return Nil()
-          }
-        }
-        let bx : mutates = Box(Nil());
-        let q : borrows+mutates from bx = borrow borrows+mutates from bx;
-        let r : mutates = bx.m(q, q);
-        r
-        """,
-        "multiple children including an affine mutable loan",
-    )
-    compile_error(
-        BASE
-        + """
         object Box (x : mutates) { }
         object Take (y : mutates) {
-          fn take(self : borrows+mutates,
+          fn take(self : borrows,
                   data : mutates,
-                  part : borrows from data) : mutates {
+                  part : borrows) : mutates {
             return Nil()
           }
         }
         let t : mutates = Take(Nil());
         let data : mutates = Box(Nil());
         let part : borrows from data = borrow borrows from data;
-        let extra : borrows from part = borrow borrows from part;
         let r : mutates = t.take(data, part);
         r
         """,
@@ -831,40 +791,16 @@ def test_call_and_return_supported_overlap_errors() -> None:
         BASE
         + """
         object Box (x : mutates) {
-          fn inner(self : borrows+mutates,
-                   a : borrows+mutates from self,
-                   b : borrows+mutates from a) : mutates {
-            return Nil()
-          }
-          fn outer(self : borrows+mutates,
-                   a : borrows+mutates from self,
-                   b : borrows+mutates from a) : mutates {
-            return self.inner(a, b)
-          }
-        }
-        let b : mutates = Box(Nil());
-        let q1 : borrows+mutates from b = borrow borrows+mutates from b;
-        let q2 : borrows+mutates from q1 = borrow borrows+mutates from q1;
-        let r : mutates = b.outer(q1, q2);
-        r
-        """,
-        "cannot replay the path through loan",
-    )
-    compile_error(
-        BASE
-        + """
-        object Box (x : mutates) {
           fn m(self : mutates,
-               a : borrows from self,
-               b : borrows from self) : mutates {
+               p : borrows) : mutates {
             return Nil()
           }
         }
         let b : mutates = Box(Nil());
-        let r : mutates = b.m(b, b);
+        let r : mutates = b.m(b);
         r
         """,
-        "is not a leaf",
+        "return loan 'arg0' overlaps a persistent call operand",
     )
 
 

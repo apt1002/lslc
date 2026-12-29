@@ -115,7 +115,7 @@ class Value:
 @dataclass(frozen=True)
 class MethodSignature:
     name: str
-    slots: tuple[tuple[ModeKind, int | None], ...]
+    modes: tuple[ModeKind, ...]
     return_mode: ModeKind
 
 
@@ -365,18 +365,18 @@ class SourceChecker:
                         f"{decl.name!r} twice"
                     )
                 seen_methods.add(decl.name)
-                signature, resolved_modes, param_names = self._resolve_method(
+                signature, param_names = self._resolve_method(
                     obj, decl
                 )
                 if signature in self.method_symbols:
                     symbol = self.method_symbols[signature]
                     info = self._make_method_info(
-                        obj, decl, signature, symbol, resolved_modes, param_names
+                        obj, decl, signature, symbol, param_names
                     )
                 else:
                     symbol = self.fresh_symbol("%M")
                     frame_shape = self._register_method_shapes(
-                        symbol, signature, decl, resolved_modes
+                        symbol, signature
                     )
                     self.method_symbols[signature] = symbol
                     info = MethodInfo(
@@ -421,25 +421,17 @@ class SourceChecker:
 
     def _resolve_method(
         self, obj: ObjectDecl, decl: MethodDecl
-    ) -> tuple[MethodSignature, tuple[Mode, ...], tuple[str, ...]]:
+    ) -> tuple[MethodSignature, tuple[str, ...]]:
         if not decl.return_decl.mode.is_persistent:
             raise self.fail(
                 f"{obj.name}.{decl.name}: return mode must be persistent"
             )
-        resolved: list[Mode] = []
-        positions: list[int | None] = []
-
-        if decl.self_mode.is_persistent:
-            resolved.append(Mode(decl.self_mode.kind))
-            positions.append(None)
-        else:
-            if decl.self_mode.lender is not None:
-                raise self.fail(
-                    f"{obj.name}.{decl.name}: self cannot name an earlier "
-                    f"lender explicitly"
-                )
-            resolved.append(Mode(decl.self_mode.kind, "ret"))
-            positions.append(-1)
+        if decl.self_mode.lender is not None:
+            raise self.fail(
+                f"{obj.name}.{decl.name}: method loans must borrow from "
+                f"the return continuation; omit the 'from' clause"
+            )
+        modes: list[ModeKind] = [decl.self_mode.kind]
 
         param_names: list[str] = []
         param_runtime: list[str] = []
@@ -453,53 +445,32 @@ class SourceChecker:
                     f"{obj.name}.{decl.name}: duplicate parameter "
                     f"{param.name!r}"
                 )
+            if param.mode.lender is not None:
+                raise self.fail(
+                    f"{obj.name}.{decl.name}: method loans must borrow from "
+                    f"the return continuation; omit the 'from' clause"
+                )
             runtime_name = f"arg{index}"
-            if param.mode.is_persistent:
-                resolved.append(Mode(param.mode.kind))
-                positions.append(None)
-            else:
-                lender = param.mode.lender
-                if lender is None:
-                    position = -1
-                    canonical = "ret"
-                elif lender == "self":
-                    position = 0
-                    canonical = "self"
-                else:
-                    if lender not in param_names:
-                        raise self.fail(
-                            f"{obj.name}.{decl.name}: parameter {param.name!r} "
-                            f"borrows from non-earlier parameter {lender!r}"
-                        )
-                    prior = param_names.index(lender)
-                    position = prior + 1
-                    canonical = f"arg{prior}"
-                resolved.append(Mode(param.mode.kind, canonical))
-                positions.append(position)
+            modes.append(param.mode.kind)
             param_names.append(param.name)
             param_runtime.append(runtime_name)
 
         signature = MethodSignature(
             decl.name,
-            tuple(
-                (mode.kind, position)
-                for mode, position in zip(resolved, positions)
-            ),
+            tuple(modes),
             decl.return_decl.mode.kind,
         )
-        return signature, tuple(resolved), tuple(param_runtime)
+        return signature, tuple(param_runtime)
 
     def _register_method_shapes(
         self,
         symbol: str,
         signature: MethodSignature,
-        decl: MethodDecl,
-        resolved: tuple[Mode, ...],
     ) -> Shape:
         slots = [SlotDecl("ret", Mode(ModeKind.MUTATES))]
-        del decl
-        for index, mode in enumerate(resolved):
+        for index, kind in enumerate(signature.modes):
             name = "self" if index == 0 else f"arg{index - 1}"
+            mode = Mode(kind, "ret") if kind.is_loan else Mode(kind)
             slots.append(SlotDecl(name, mode))
         frame_shape = self.add_shape(Shape(symbol, tuple(slots)))
         return_shape = Shape(
@@ -518,10 +489,8 @@ class SourceChecker:
         decl: MethodDecl,
         signature: MethodSignature,
         symbol: str,
-        resolved: tuple[Mode, ...],
         param_names: tuple[str, ...],
     ) -> MethodInfo:
-        del resolved
         frame_shape = self.shapes[symbol]
         return_shape = self.shapes[f"%Return{symbol}"]
         return MethodInfo(
@@ -1120,127 +1089,6 @@ class SourceChecker:
             and borrow_allows(actual, target_kind)
         )
 
-    def _loan_origin(
-        self, shape: Shape, slot_name: str
-    ) -> tuple[str, str | None]:
-        slot = shape.slot_map[slot_name]
-        if slot.mode.is_persistent:
-            return ("persistent", slot_name)
-        cursor = slot
-        while cursor.mode.is_loan:
-            assert cursor.mode.lender is not None
-            lender_name = cursor.mode.lender
-            if lender_name == "ret":
-                return ("ret", "ret")
-            lender = shape.slot_map[lender_name]
-            if lender.mode.is_persistent:
-                return ("persistent", lender_name)
-            cursor = lender
-        return ("persistent", None)
-
-    def _replay_path(
-        self,
-        state: State,
-        ops: list[Op],
-        parent_loan: str,
-        path: tuple[PathStep, ...],
-        final_kind: ModeKind,
-        description: str,
-    ) -> tuple[State, str]:
-        current = state
-        source = parent_loan
-        for index, step in enumerate(path):
-            binding = current.bindings[source].binding
-            if step.source_symbol is None:
-                raise self.fail(
-                    f"{description}: replay path step at {step.slot!r} has "
-                    f"no source symbol"
-                )
-            if binding.symbol is None:
-                current = self._emit(
-                    current,
-                    ops,
-                    GuessOp(source, step.source_symbol),
-                    context=f"{description}: replay path symbol",
-                )
-            elif binding.symbol != step.source_symbol:
-                raise self.fail(
-                    f"{description}: replay path expected symbol "
-                    f"{step.source_symbol!r}, found {binding.symbol!r}"
-                )
-            is_last = index == len(path) - 1
-            deref_kind = (
-                final_kind
-                if is_last
-                else (
-                    ModeKind.BORROWS_MUTATES
-                    if final_kind is ModeKind.BORROWS_MUTATES
-                    else ModeKind.BORROWS
-                )
-            )
-            result = self.fresh_name()
-            current = self._emit(
-                current,
-                ops,
-                DerefOp(result, source, step.slot, deref_kind),
-                paths={
-                    result: (PathStep(step.slot, step.source_symbol),),
-                },
-                context=f"{description}: replay path at {step.slot}",
-            )
-            if source != parent_loan:
-                current = self._emit(
-                    current,
-                    ops,
-                    DiscardOp(source),
-                    context=f"{description}: splice replayed loan",
-                )
-            source = result
-        return current, source
-
-    def _loan_chain_to(
-        self,
-        state: State,
-        parent: Value,
-        child: Value,
-        description: str,
-    ) -> tuple[tuple[PathStep, ...], list[Value]]:
-        if child.name == parent.name:
-            return (), []
-        chunks: list[tuple[PathStep, ...]] = []
-        intermediates: list[Value] = []
-        seen: set[str] = set()
-        cursor = child.name
-        while cursor != parent.name:
-            if cursor in seen:
-                raise self.fail(
-                    f"{description}: lender cycle while reconstructing a loan"
-                )
-            seen.add(cursor)
-            if cursor not in state.bindings:
-                raise self.fail(
-                    f"{description}: source lender {cursor!r} is missing"
-                )
-            live = state.bindings[cursor]
-            if not live.binding.mode.is_loan:
-                raise self.fail(
-                    f"{description}: loan cannot be derived from parent "
-                    f"through persistent binding {cursor!r}"
-                )
-            if live.path is None:
-                raise self.fail(
-                    f"{description}: cannot replay the path through loan "
-                    f"{cursor!r}"
-                )
-            chunks.append(live.path)
-            intermediates.append(Value(cursor, live))
-            assert live.binding.mode.lender is not None
-            cursor = live.binding.mode.lender
-        path: list[PathStep] = []
-        for chunk in reversed(chunks):
-            path.extend(chunk)
-        return tuple(path), intermediates
-
     def _finish_call(
         self,
         info: MethodInfo,
@@ -1279,28 +1127,20 @@ class SourceChecker:
         setup_ops: list[Op] = []
         current = state.clone()
 
-        persistent_loan_slots = [
-            slot.name
-            for slot in frame_slots[1:]
-            if slot.mode.is_loan
-            and self._loan_origin(frame_shape, slot.name)[0] == "persistent"
-        ]
-        for slot_name in persistent_loan_slots:
-            index = slot_index[slot_name] - 1
-            current, adjusted, borrow_ops = self._reconcile_operand(
-                operands_list[index],
-                current,
-                frame_shape.slot_map[slot_name].mode.kind,
-                f"{description}: argument {index}",
-            )
-            operands_list[index] = adjusted
-            setup_ops.extend(borrow_ops)
-        operands = tuple(operands_list)
-
         persistent_slot_names = [
             slot.name for slot in frame_slots[1:] if slot.mode.is_persistent
         ]
-        frame_source_names: set[str] = set()
+        loan_slot_names = [
+            slot.name for slot in frame_slots[1:] if slot.mode.is_loan
+        ]
+        for slot_name in loan_slot_names:
+            lender = frame_shape.slot_map[slot_name].mode.lender
+            if lender != "ret":
+                raise self.fail(
+                    f"{description}: method-frame loan {slot_name!r} must "
+                    f"borrow from ret"
+                )
+
         persistent_trees: set[str] = set()
         root_names: set[str] = set()
         ctx = current.ir_ctx()
@@ -1323,44 +1163,16 @@ class SourceChecker:
             root_names.add(value.name)
             tree = descendants(ctx, value.name, include_self=True)
             persistent_trees.update(tree)
-            frame_source_names.add(value.name)
 
-        for slot_name in persistent_loan_slots:
-            slot = frame_shape.slot_map[slot_name]
-            assert slot.mode.lender is not None
-            parent_slot = frame_shape.slot_map[slot.mode.lender]
-            value = slot_operand(slot_name)
-            parent_value = slot_operand(parent_slot.name)
-            if (
-                not value.live.binding.mode.is_loan
-                or value.live.binding.mode.lender != parent_value.name
-            ):
-                raise self.fail(
-                    f"{description}: loan argument for {slot_name!r} must "
-                    f"borrow from the corresponding earlier argument"
-                )
-            frame_source_names.add(value.name)
-
-        if persistent_trees != frame_source_names:
+        if persistent_trees != root_names:
             raise self.fail(
                 f"{description}: persistent call operands do not form a "
                 f"disjoint union of whole trees"
             )
 
-        ret_slots = [
-            slot.name
-            for slot in frame_slots[1:]
-            if slot.mode.is_loan
-            and self._loan_origin(frame_shape, slot.name)[0] == "ret"
-        ]
         ret_operands = {
-            slot_name: slot_operand(slot_name) for slot_name in ret_slots
+            slot_name: slot_operand(slot_name) for slot_name in loan_slot_names
         }
-        ret_children: dict[str, list[str]] = {}
-        for slot_name in ret_slots:
-            lender = frame_shape.slot_map[slot_name].mode.lender
-            assert lender is not None
-            ret_children.setdefault(lender, []).append(slot_name)
 
         for slot_name, operand in ret_operands.items():
             if operand.name in persistent_trees:
@@ -1369,110 +1181,34 @@ class SourceChecker:
                     f"persistent call operand"
                 )
 
-        relative_paths: dict[str, tuple[PathStep, ...]] = {}
-        reconstruct_sources: dict[str, Value] = {}
-        replayed_bindings: set[str] = set()
         mutable_root_names = [
             name
-            for name in ret_children.get("ret", [])
+            for name in loan_slot_names
             if frame_shape.slot_map[name].mode.kind
             is ModeKind.BORROWS_MUTATES
         ]
-        if len(ret_children.get("ret", [])) > 1 and mutable_root_names:
+        if len(loan_slot_names) > 1 and mutable_root_names:
             raise self.fail(
                 f"{description}: multiple return-supported frame loans "
                 f"cannot include an affine mutable loan"
             )
-        mutable_root_value = (
-            ret_operands[mutable_root_names[0]]
-            if mutable_root_names
-            else None
-        )
-        path_state = current
-        for slot_name in ret_slots:
-            slot = frame_shape.slot_map[slot_name]
-            assert slot.mode.lender is not None
-            parent_name = slot.mode.lender
-            if parent_name == "ret":
-                continue
-            parent_value = ret_operands[parent_name]
-            child_value = ret_operands[slot_name]
-            if child_value.name == parent_value.name:
-                if not self._can_supply(child_value, slot.mode.kind):
-                    raise self.fail(
-                        f"{description}: repeated operand cannot supply loan "
-                        f"slot {slot_name!r}"
-                    )
-                relative_paths[slot_name] = ()
-                continue
-            if not child_value.live.binding.mode.is_loan:
-                raise self.fail(
-                    f"{description}: loan argument for {slot_name!r} must be "
-                    f"a loan supported by its parent operand"
-                )
-            if child_value.live.binding.mode.kind is not slot.mode.kind:
-                raise self.fail(
-                    f"{description}: loan argument for {slot_name!r} has the "
-                    f"wrong mode"
-                )
-            path, intermediates = self._loan_chain_to(
-                path_state,
-                parent_value,
-                child_value,
-                description,
-            )
-            relative_paths[slot_name] = path
-            replayed_bindings.update(value.name for value in intermediates)
-            for value in intermediates:
-                if value.name in persistent_trees:
-                    raise self.fail(
-                        f"{description}: reconstructed loan overlaps a "
-                        f"persistent call operand"
-                    )
-                keep_copyable_source = (
-                    value.live.binding.mode.kind
-                    in (ModeKind.BORROWS, ModeKind.BORROWS_SHARES)
-                    and value.name in state.env.values()
-                )
-                if not keep_copyable_source:
-                    reconstruct_sources[value.name] = value
-
-        if mutable_root_value is not None:
-            if mutable_root_value.name not in path_state.bindings:
+        if mutable_root_names:
+            mutable_root_value = ret_operands[mutable_root_names[0]]
+            if mutable_root_value.name not in current.bindings:
                 raise self.fail(
                     f"{description}: mutable return-supported operand is "
                     f"missing from the binding context"
                 )
             mutable_tree = descendants(
-                path_state.ir_ctx(),
+                current.ir_ctx(),
                 mutable_root_value.name,
             )
-            extras = mutable_tree - replayed_bindings
-            if extras:
-                listed = ", ".join(sorted(extras))
+            if mutable_tree:
+                listed = ", ".join(sorted(mutable_tree))
                 raise self.fail(
                     f"{description}: mutable return-supported loan overlaps "
                     f"existing loans ({listed}); drop them before the call"
                 )
-            for name in mutable_tree:
-                live = path_state.bindings[name]
-                reconstruct_sources[name] = Value(name, live)
-
-        for name in reconstruct_sources:
-            if name in persistent_trees or name in frame_source_names:
-                raise self.fail(
-                    f"{description}: inconsistent reconstructed loan set"
-                )
-            if name not in current.bindings:
-                raise self.fail(
-                    f"{description}: reconstructed loan {name!r} is missing"
-                )
-            current = self._emit(
-                current,
-                setup_ops,
-                DiscardOp(name),
-                context=f"{description}: consume reconstructed loan",
-            )
 
         unset_name = self.fresh_name()
         current = self._emit(
@@ -1543,8 +1279,6 @@ class SourceChecker:
         frame_mapping: dict[str, str] = {"ret": ret_name}
         for slot_name in persistent_slot_names:
             frame_mapping[slot_name] = slot_operand(slot_name).name
-        for slot_name in persistent_loan_slots:
-            frame_mapping[slot_name] = slot_operand(slot_name).name
 
         def emit(
             op: Op,
@@ -1561,121 +1295,33 @@ class SourceChecker:
                 context=f"{description}: {context}",
             )
 
-        def attach_children(
-            parent_slot: str,
-            parent_loan: str,
-            parent_kind: ModeKind,
-        ) -> None:
-            nonlocal current
-            children = ret_children.get(parent_slot, [])
-            if not children:
-                return
-            if len(children) == 1:
-                child_slot_name = children[0]
-                child_kind = frame_shape.slot_map[child_slot_name].mode.kind
-                path = relative_paths[child_slot_name]
-                if path == ():
-                    child_loan = self.fresh_name()
-                    emit(
-                        BorrowOp(child_loan, child_kind, parent_loan),
-                        paths={child_loan: ()},
-                        context=f"frame loan for {child_slot_name}",
-                    )
-                else:
-                    current, child_loan = self._replay_path(
-                        current,
-                        setup_ops,
-                        parent_loan,
-                        path,
-                        child_kind,
-                        description,
-                    )
-                frame_mapping[child_slot_name] = child_loan
-                attach_children(child_slot_name, child_loan, child_kind)
-                return
-
-            if any(
-                frame_shape.slot_map[name].mode.kind
-                is ModeKind.BORROWS_MUTATES
-                for name in children
-            ):
+        def attach_loan(root_slot_name: str, base: str) -> None:
+            root_slot = frame_shape.slot_map[root_slot_name]
+            root_value = ret_operands[root_slot_name]
+            if root_value.name not in captured_shape.slot_map:
                 raise self.fail(
-                    f"{description}: frame loan slot {parent_slot!r} has "
-                    f"multiple children including an affine mutable loan"
+                    f"{description}: return-loan support was not captured"
                 )
-            base_kind = (
-                ModeKind.BORROWS_SHARES
-                if parent_kind is ModeKind.BORROWS_SHARES
-                else ModeKind.BORROWS
-            )
-            base0 = self.fresh_name()
+            root_loan = self.fresh_name()
             emit(
-                BorrowOp(base0, base_kind, parent_loan),
-                paths={base0: ()},
-                context=f"frame access for children of {parent_slot}",
+                DerefOp(
+                    root_loan,
+                    base,
+                    root_value.name,
+                    root_slot.mode.kind,
+                ),
+                context=f"frame loan for {root_slot_name}",
             )
-            bases = [base0]
-            for _ in range(1, len(children)):
-                base = self.fresh_name()
-                emit(
-                    CopyOp(base, base0),
-                    paths={base: ()},
-                    context=f"frame access copy for {parent_slot}",
-                )
-                bases.append(base)
+            emit(
+                DiscardOp(base),
+                context=f"splice frame loan {root_slot_name} onto ret",
+            )
+            frame_mapping[root_slot_name] = root_loan
 
-            for child_slot_name, base in zip(children, bases):
-                child_kind = frame_shape.slot_map[child_slot_name].mode.kind
-                path = relative_paths[child_slot_name]
-                if path == ():
-                    if child_kind is base_kind:
-                        child_loan = base
-                    elif (
-                        base_kind is ModeKind.BORROWS_SHARES
-                        and child_kind is ModeKind.BORROWS
-                    ):
-                        child_loan = self.fresh_name()
-                        emit(
-                            BorrowOp(child_loan, child_kind, base),
-                            paths={child_loan: ()},
-                            context=f"frame loan for {child_slot_name}",
-                        )
-                        emit(
-                            DiscardOp(base),
-                            context=f"splice frame loan {child_slot_name}",
-                        )
-                    else:
-                        raise self.fail(
-                            f"{description}: frame loan slot "
-                            f"{child_slot_name!r} cannot reborrow from "
-                            f"{parent_slot!r} in mode {child_kind.value}"
-                        )
-                else:
-                    current, child_loan = self._replay_path(
-                        current,
-                        setup_ops,
-                        base,
-                        path,
-                        child_kind,
-                        description,
-                    )
-                    emit(
-                        DiscardOp(base),
-                        context=f"splice frame loan {child_slot_name}",
-                    )
-                frame_mapping[child_slot_name] = child_loan
-                attach_children(child_slot_name, child_loan, child_kind)
-
-        roots = ret_children.get("ret", [])
-        if roots:
-            if len(roots) == 1:
-                root_slot_name = roots[0]
+        if loan_slot_names:
+            if len(loan_slot_names) == 1:
+                root_slot_name = loan_slot_names[0]
                 root_slot = frame_shape.slot_map[root_slot_name]
-                root_value = ret_operands[root_slot_name]
-                if root_value.name not in captured_shape.slot_map:
-                    raise self.fail(
-                        f"{description}: return-loan support was not captured"
-                    )
                 base_kind = (
                     ModeKind.BORROWS_MUTATES
                     if root_slot.mode.kind is ModeKind.BORROWS_MUTATES
@@ -1687,22 +1333,7 @@ class SourceChecker:
                     paths={base: ()},
                     context="return support loan",
                 )
-                root_loan = self.fresh_name()
-                emit(
-                    DerefOp(
-                        root_loan,
-                        base,
-                        root_value.name,
-                        root_slot.mode.kind,
-                    ),
-                    context=f"frame loan for {root_slot_name}",
-                )
-                emit(
-                    DiscardOp(base),
-                    context=f"splice frame loan {root_slot_name} onto ret",
-                )
-                frame_mapping[root_slot_name] = root_loan
-                attach_children(root_slot_name, root_loan, root_slot.mode.kind)
+                attach_loan(root_slot_name, base)
             else:
                 base0 = self.fresh_name()
                 emit(
@@ -1711,7 +1342,7 @@ class SourceChecker:
                     context="return access loan",
                 )
                 bases = [base0]
-                for _ in range(1, len(roots)):
+                for _ in range(1, len(loan_slot_names)):
                     base = self.fresh_name()
                     emit(
                         CopyOp(base, base0),
@@ -1719,34 +1350,8 @@ class SourceChecker:
                         context="return access loan copy",
                     )
                     bases.append(base)
-                for root_slot_name, base in zip(roots, bases):
-                    root_slot = frame_shape.slot_map[root_slot_name]
-                    root_value = ret_operands[root_slot_name]
-                    if root_value.name not in captured_shape.slot_map:
-                        raise self.fail(
-                            f"{description}: return-loan support was not "
-                            f"captured"
-                        )
-                    root_loan = self.fresh_name()
-                    emit(
-                        DerefOp(
-                            root_loan,
-                            base,
-                            root_value.name,
-                            root_slot.mode.kind,
-                        ),
-                        context=f"frame loan for {root_slot_name}",
-                    )
-                    emit(
-                        DiscardOp(base),
-                        context=f"splice frame loan {root_slot_name} onto ret",
-                    )
-                    frame_mapping[root_slot_name] = root_loan
-                    attach_children(
-                        root_slot_name,
-                        root_loan,
-                        root_slot.mode.kind,
-                    )
+                for root_slot_name, base in zip(loan_slot_names, bases):
+                    attach_loan(root_slot_name, base)
 
         if set(frame_mapping) != set(frame_shape.slot_map):
             raise self.fail(

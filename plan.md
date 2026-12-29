@@ -58,6 +58,10 @@ Repository layout:
 - [done] Implement the source checker and compiler, and prove compilation
   correspondence, source-checker soundness, and allocation and cleanup safety;
   see `docs/compiler.md`.
+- [done] Restrict every method-signature loan to borrow directly from the
+  invocation frame's return continuation, removing lender positions and
+  frame-supported loan lowering; see `docs/lambda-calculus.md`,
+  `docs/compiler.md`, and `agent-log.md`.
 - [todo] Design a richer static type checker for method resolution, match
   exhaustiveness, inferred symbol facts, and deep cloneability; see
   `docs/lambda-calculus.md`.

@@ -30,8 +30,9 @@ continuation.
 
 1. **No mode or lender inference.** Every source binding, capture slot, method
    receiver, method parameter, and invocation-frame slot states its mode. A
-   loan mode also states its lender, except that borrowing from the invocation
-   frame's return continuation is written by omitting the `from` clause.
+   loan mode also states its lender, except that a method signature always
+   borrows from the invocation frame's return continuation and omits the
+   `from` clause.
 2. **Objects unify data and code.** An object declaration `object C (...)` has
    explicit capture slots and named methods. An object value is a heap node
    whose symbol is `C` and whose slots are its captures.
@@ -39,8 +40,8 @@ continuation.
    declared parameters, local bindings, and capture slots reached as
    `self.name`. A capture slot is not copied into a separate local binding.
 4. **Loans are always explicit.** A loan capture is supported by another
-   capture in the same object, and a loan in a method signature is supported
-   by the invocation frame's return-continuation slot or an earlier parameter.
+   capture in the same object, and every loan in a method signature is
+   supported directly by the invocation frame's return-continuation slot.
 5. **Calls retain identities without copying.** A method call constructs a
    persistent invocation frame whose symbol is the method symbol for the
    selected source method and signature. The frame has a persistent
@@ -71,23 +72,20 @@ A mode annotation is one of
     borrows+shares from x
 
 The first two modes are persistent and have no lender. The final three are
-loans whose lender is the binding `x`. A binder is written `x : μ`. Within a
-method signature, the `from x` clause may be omitted for a loan; the omitted
-lender is the invocation frame's compiler-generated return-continuation slot,
+loans whose lender is the binding `x`. A binder is written `x : μ`. In a
+method signature, a loan mode must omit the `from x` clause and always borrows
+from the invocation frame's compiler-generated return-continuation slot,
 called `ret` in this document. Thus `borrows`, `borrows+mutates`, and
-`borrows+shares` in a method signature have that implicit lender. Elsewhere a
-loan mode must name its lender explicitly.
+`borrows+shares` in a method signature have that single implicit lender. A
+method signature cannot name a different lender, such as `self` or another
+parameter. Elsewhere a loan mode must name its lender explicitly.
 
 In an object's capture list, a loan's lender must be an earlier capture slot in
 the same list. In a method signature, the implicit invocation-frame order is
-`ret : mutates`, then `self`, then the declared parameters. A loan's lender
-is therefore the implicit return-continuation slot or an earlier method
-parameter. In particular `self` may borrow from the return continuation by
-omitting `from`; a later parameter may do the same, or borrow from `self` or
-an earlier parameter by writing `from x`. Here `ret` is explanatory notation
-for the return-continuation slot, not a reserved source identifier. A user
-binder may be named `ret`; an explicit `from ret` then names that user binder,
-while omitting `from` always means the implicit return-continuation slot.
+`ret : mutates`, then `self`, then the declared parameters, and every loan slot
+borrows directly from `ret`. Here `ret` is explanatory notation for the
+return-continuation slot, not a reserved source identifier; a local binding
+may still be named `ret`.
 
 A local binding's lender may be any earlier binding in scope.
 
@@ -129,23 +127,28 @@ bindings, and the captures of `self` are accessed as `self.name`.
 
 The compiler assigns a distinct **method symbol** to every distinct
 `(M, signature)` pair, where `M` is a source method name and the signature is
-the ordered list of modes and lender positions for `self` and the parameters,
-with `ret` as the implicit preceding slot, together with the return mode.
-Different objects may therefore reuse the same source method name with
-different signatures; their invocation frames use different method symbols.
-An object still declares at most one method with a given source name.
-Parameter names are local to each method body; the compiler maps them onto
-canonical invocation-frame slots.
+the ordered list of modes for `self` and the parameters, together with the
+return mode. Every loan in a method signature borrows from the same `ret`
+slot, so no lender position needs to appear in the signature. Different
+objects may therefore reuse the same source method name with different
+signatures; their invocation frames use different method symbols. An object
+still declares at most one method with a given source name. Parameter names
+are local to each method body; the compiler maps them onto canonical
+invocation-frame slots.
 
 The compiler must select a method symbol before constructing an invocation
-frame. Without a type checker, the receiver must carry a known object symbol,
-established by construction, case dispatch, or an explicit `guess` (and
-preserved by operations that copy a known value); this determines the
-applicable declaration and signature. If `m` is the selected method symbol
-for object `C`'s declaration of `M`, compilation generates the dispatch case
-`case m.self is C`. The compiler rejects a call whose receiver symbol does
-not declare `M`, so every accepted method call has a matching case; a missing
-case at a jump can arise only from a non-exhaustive `match`.
+frame. Without a type checker, the current receiver must carry a known object
+symbol, established by construction, case dispatch, or an explicit `guess`
+(and preserved by operations that copy a known value); this determines the
+applicable declaration and method symbol. If `m` is the selected method
+symbol for object `C`'s declaration of `M`, compilation generates the dispatch
+case `case m.self is C`. The compiler rejects a call whose receiver symbol
+does not declare `M`, so every accepted method call has a matching case; a
+missing case at a jump can arise only from a non-exhaustive `match`. Removing
+lender positions from signatures makes an invocation-frame shape depend only
+on the ordered modes of `self` and the arguments and the return mode. The
+current checker still consults the receiver symbol to find the declaration and
+choose `m`; dynamic dispatch will remove that requirement.
 
 All object and method declarations are top-level and mutually visible.
 Recursion and mutual recursion therefore need no separate recursive binder:
@@ -275,28 +278,29 @@ remain live while later operands are checked.
 
 Every object declaration `C` determines one capture shape, whose slots are the
 declared captures. Every object value has symbol `C`, and its outgoing slot
-forest realizes that capture shape. Capture slots and method parameters use
-the same modes and lender links as the continuation calculus.
+forest realizes that capture shape. Capture slots use the modes and lender
+links of the continuation calculus.
 
 Every distinct `(M, signature)` pair determines one method symbol and one
 invocation-frame shape. Its slots, in order, are `ret`, `self`, and the
-declared parameters, with the modes and lender links of the method signature.
-A method frame's symbol is that method symbol. The compiler generates one
-implementation case `case m.self is C` for each object `C` declaring a method
-with that signature, where `m` is the method symbol.
+declared parameters. Persistent slots use their declared modes, and every loan
+slot borrows directly from `ret`. A method frame's symbol is that method
+symbol. The compiler generates one implementation case `case m.self is C` for
+each object `C` declaring a method with that signature, where `m` is the
+method symbol.
 
 The return continuation pointed to by `ret` is a compiler-generated node. Its
 shape appends a persistent leaf slot `retval` of the method's return mode,
-to captures for the live source bindings at the call site and any persistent
+to captures for the live source bindings at the call site and the persistent
 trees needed to support loan slots of the invocation frame. The call site
 initialises `retval` with a fresh nullary `%Unset` placeholder, changed with
 `fix` first when the return mode is `shares`; source code never observes the
 placeholder. Each call-site continuation receives its own symbol,
 consistent with its shape and resumption code, so a method's return jump can
 select the compiled continuation case. This is what makes a method-signature
-slot such as `self : borrows+mutates` well formed: the omitted lender is
-`ret`, and the supporting persistent path starts at `ret` and continues inside
-the return continuation to the receiver's persistent tree.
+slot such as `self : borrows+mutates` well formed: its lender is `ret`, and
+the supporting persistent path starts at `ret` and continues inside the
+return continuation to the receiver's persistent tree.
 
 ## Dynamic world
 
@@ -404,19 +408,21 @@ call-frame shape the symbol `m` and produces the equivalent shape
 
 where `ret` points persistently to the compiler-generated return
 continuation. The slots after `ret` are the method parameters, including
-`self`. Any omitted lender in the source signature has been resolved to
-`ret`; an explicit lender names an earlier slot. Thus any of those slots may
-borrow from `ret` or from an earlier slot, as declared by the method
-signature. Because the lender order is `ret`, `self`, `p₁`, ..., every loan
-has a statically known earlier lender.
+`self`. Every loan slot borrows directly from `ret`; none borrows from
+`self`, another parameter, or a slot inside a parameter's tree. Across a
+method signature, a loan slot is written without a `from` clause, and a loan
+slot whose mode is `borrows+mutates` is affine.
 
 Before the pivot, the source-level call must supply a receiver and arguments
 compatible with those slot modes. Persistent slots are moved or shared into
-the frame; a loan slot is supplied by a binding whose persistent support is
-retained in the return continuation or in an earlier frame slot. In
-particular, a receiver borrowed as `self` remains the same node whose
-supporting persistent tree is captured by the return continuation; it is not
-copied.
+the frame. A loan slot is supplied by a binding whose target is to become the
+target of the frame loan; the binding's supporting persistent tree is captured
+in the return continuation. In particular, a receiver borrowed as `self`
+remains the same node whose supporting persistent tree is captured by the
+return continuation; it is not copied. Call setup rebuilds each frame loan by
+borrowing `ret` and dereferencing the corresponding captured support slot.
+Because `ret` can be borrowed mutably only once, a call cannot construct more
+than one loan slot when any one of them is `borrows+mutates`.
 
 The compiler pivots explicitly into the invocation frame and drops the unused
 reverse binding. Its slots become the new bindings `ret`, `self`, and the
@@ -524,15 +530,14 @@ The source-mode checker must establish all of the following:
    signature, invocation-frame shape, or compiler-generated continuation
    shape agrees with its declaration and satisfies the heap lender rules.
 2. Every loan capture is supported within its object by its declared lender
-   tree. Every loan in a method signature is supported by `ret` or an earlier
-   frame slot, and no loan outlives its supporting persistent tree. Every
-   method return is persistent and discharges all call-local loans before the
-   return jump.
+   tree. Every loan in a method signature is supported directly by `ret`, and
+   no loan outlives its supporting persistent tree. Every method return is
+   persistent and discharges all call-local loans before the return jump.
 3. Affine bindings are consumed at most once. Copying is permitted only for
    `borrows` and `borrows+shares`, through implicit use-copy or explicit
    `share` where required.
 4. Object construction moves a disjoint union of whole capture trees. A
-   method call requires a known receiver signature and constructs exactly the
+   method call requires a known receiver symbol and constructs exactly the
    corresponding method-symbol frame with a persistent `ret` slot, `self`,
    and the parameters, together with a return continuation whose persistent
    `retval` slot of the return mode holds an `%Unset` placeholder; a `match`
@@ -578,9 +583,9 @@ shape check.
 - How should a future type checker resolve a source method name to one of its
   method symbols, and how should it represent method availability and match
   exhaustiveness?
-- How should indirect dispatch be restored so trait or method calls, such as
-  a higher-level `Clone` method, work when the receiver's symbol is not
-  statically known?
+- Now that method-signature loans all borrow from `ret`, how should indirect
+  dispatch select the method symbol and establish the call-site modes and
+  return mode when the receiver's symbol is not statically known?
 - Which symbol facts should a future type checker infer, so that explicit
   `guess` operations can be eliminated or reduced?
 - How should ground values, arithmetic, and payload types be introduced

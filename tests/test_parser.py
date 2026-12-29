@@ -39,7 +39,7 @@ def test_parse_complete_object_and_term_forms() -> None:
             fn M (
                 self : borrows,
                 x : mutates,
-                y : borrows from self,
+                y : borrows,
             ) : shares {
                 let q : borrows from self = borrow borrows from self;
                 drop q;
@@ -65,7 +65,7 @@ def test_parse_complete_object_and_term_forms() -> None:
     assert method.name == "M"
     assert method.self_mode.kind is ModeKind.BORROWS
     assert method.self_mode.lender is None
-    assert method.params[1].mode.lender == "self"
+    assert method.params[1].mode.lender is None
     assert method.return_decl.mode.kind is ModeKind.SHARES
 
     body = method.body

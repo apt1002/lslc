@@ -863,3 +863,32 @@
   recorded in `plan.md` and the open questions in `docs/lambda-calculus.md`.
 - Fast-forwarded `main` to `no-clone` at `f71c6ed` and kept `all-clone` at
   `c465651` as an experiment branch.
+
+### Restrict method-signature loans to `ret`
+
+- Restricted every loan in a method signature to borrow directly from the
+  invocation frame's return-continuation slot `ret`. Method-signature loans
+  are now written by omitting the `from` clause, and explicit lenders such as
+  `from self` or `from p` are rejected by the source checker.
+- Removed lender positions from `MethodSignature`; a method symbol now
+  depends only on the source method name, the ordered modes of `self` and the
+  parameters, and the return mode. This removes a signature dependence on the
+  receiver object's declaration and prepares the ground for dynamic dispatch
+  without changing call syntax yet.
+- Simplified method-call lowering in `_finish_call`: frame-supported loans,
+  relative lender paths, path replay, and intermediate reconstruction are
+  gone, along with `_loan_origin`, `_replay_path`, and `_loan_chain_to`. Every
+  frame loan is rebuilt directly below `ret` by borrowing `ret` and
+  dereferencing the operand's captured support slot in `%Callk`; multiple
+  read-only loans share one borrowed access with copies.
+- Recorded the resulting expressivity restrictions: parameter-to-parameter
+  loans are forbidden; persistent call operands must be leaves (no descendant
+  loans may cross into the frame); a signature with more than one loan slot
+  cannot contain `borrows+mutates`; and a mutable loan operand must have no
+  descendant loans in the caller's binding context. These remain deliberate
+  static restrictions and can be revisited if later work needs them.
+- Updated `docs/lambda-calculus.md`, `docs/compiler.md`, and the source tests
+  for the new direct-`ret` protocol, including rejection tests for explicit
+  method-signature lenders and call-level overlap checks.
+- Validation: `python3 -m py_compile src/lslc/*.py` and
+  `python3 -m pytest -q` (79 tests) pass.
