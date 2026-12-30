@@ -69,8 +69,8 @@ The static world exists before execution and does not change.
   built from node construction, heap primitive operations, slot swaps, pivot
   operations, and jumps.
 - A **binding context** records the names, modes, lender names, and optional
-  target-symbol annotations available at a program point. It is used by the
-  loan checker and does not exist at run time.
+  target-symbol and branch annotations available at a program point. It is
+  used by the loan checker and does not exist at run time.
 
 Symbols and shapes are static metadata. They are not heap nodes or pointers.
 
@@ -94,6 +94,7 @@ Execution takes place in the heap model.
 | shape(τ) | modes and lenders of a node's edges |
 | slot name s | an edge in the node's lending forest |
 | symbol annotation @ τ | target node's symbol |
+| branch annotation | first persistent step beyond a loan's lender |
 | program and command | current control state |
 | binding context Δ | named edges of the mutator's lending forest Fₘ |
 
@@ -129,7 +130,8 @@ mode `mutates` or `borrows+mutates`.
 ### Bindings
 
 A **binding forest** is a finite lending forest Δ of names, each with a mode,
-an optional lender name, and an optional symbol annotation `@ τ`. For example:
+an optional lender name, an optional branch annotation, and an optional symbol
+annotation `@ τ`. For example:
 
     Δ = *r @ %Branch,
         &x from r @ %Branch,
@@ -145,12 +147,34 @@ As in a shape:
 - Every indirect lender of a `borrows+mutates` name has mode `mutates` or
   `borrows+mutates`.
 
+The branch annotation of a loan name is either `self`, meaning that it targets
+the same node as its lender, or the name of a slot of its lender's target. It
+is the first persistent step from the lender's target towards the loan's
+target, as defined by H3 in [`heap.md`](heap.md). A shape declaration cannot
+name this slot in general, because it does not record the target symbol of the
+lender. Accordingly, a binding obtained directly from a shape has an **unknown**
+branch annotation; operations that create or copy loans record the branch when
+it is known. An unknown branch is never assumed to be disjoint from a chosen
+slot.
+
+Only the first step is stored in a binding. Deeper disjoint paths are resolved
+by retaining the relevant intermediate loan bindings: each intermediate loan
+records how its own target is reached from its lender, so it distinguishes the
+branches below that target. Discarding the intermediate loan splices its
+borrowers upwards and deliberately loses that extra resolution.
+
 A name is a **leaf** of Δ if it is not the lender of another name. It is
 **mutably clear** if no `borrows+mutates` name is an indirect borrower,
-equivalently if it has no `borrows+mutates` borrower in Δ.
+equivalently if it has no `borrows+mutates` borrower in Δ. For a slot s of the
+target of a loan name p, p is **s-clear** if no borrower of p lies below
+branch s or targets the whole same node as p, and **s-mutably-clear** if no
+`borrows+mutates` borrower does so. The resolved branch of an indirect
+borrower is the first non-`self` branch annotation on its lender chain below p;
+an unknown annotation on that prefix makes the side condition fail
+conservatively.
 
-The checker uses only these finite contexts, static shapes, and symbol
-annotations.
+The checker uses only these finite contexts, static shapes, symbol annotations,
+and branch annotations.
 
 ### Realization
 
@@ -161,9 +185,9 @@ bijection π from the slots of shape(τ) to the names in Δ such that:
 - if slot s is a loan with declared lender p, π(s) has lender π(p).
 
 The bijection π is part of the realization; write Δ ⊨_π τ when it is
-needed. Symbol annotations in Δ are ignored by this relation. The realization
-is chosen by the static judgement and is not inferred at run time. A selected
-case uses the identity realization, in which slot t is named `t`.
+needed. Symbol and branch annotations in Δ are ignored by this relation. The
+realization is chosen by the static judgement and is not inferred at run time.
+A selected case uses the identity realization, in which slot t is named `t`.
 
 ### Programs and cases
 
@@ -244,15 +268,16 @@ whole `s` tree into the fresh node, yielding
 
 `let x = swap y at s with z; ...` exchanges the tree stored in one persistent
 slot of a node with a persistent tree held locally, returning the displaced
-tree in the fresh binding x. The receiver y must be a leaf
+tree in the fresh binding x. The receiver y must be an s-clear
 `borrows+mutates` binding annotated `@ τ`; slot s must be a persistent leaf
 slot of shape(τ) with mode μ; and z must be a leaf persistent binding of mode
 μ. The complete static conditions and context update are given below.
 
 The swap is atomic at the continuation level. Its heap realization takes the
-single-edge tree in slot s from the target node using y and then gives the
-single-edge tree rooted at z into the now-vacant slot s using the same y. No
-other slot or lending relation moves.
+single-edge tree in slot s from the target node using the s-clear pointer y
+and then gives the single-edge tree rooted at z into the now-vacant slot s
+using the same y. No other slot or lending relation moves, and loans of y in
+other branches remain attached to y.
 
 #### Other expressions and ops
 
@@ -285,8 +310,8 @@ A running program consists of:
   mutator annotation and target symbol that selected it, or a stuck control
   state;
 - a bijection from the current binding context Δ to the named edges of Eₘ
-  matching modes and lenders, with every symbol annotation matching its
-  target's symbol.
+  matching modes, lenders, and known branch labels, with every symbol
+  annotation matching its target's symbol.
 
 At every continuation-level operation boundary, every node has exactly one
 outgoing edge per declared slot, with the declared mode and lender. Every
@@ -312,10 +337,10 @@ guess, pivot, and jump performs its corresponding heap operation in
 [`heap.md`](heap.md). The checker verifies its source-side and target-node
 preconditions, so none can fail once execution reaches it.
 
-`drop` executes the recursive drop algorithm of [`clone-drop.md`](clone-drop.md).
-It requires a leaf persistent binding of mode `mutates` or `shares`, removes
-that binding, and reclaims its target only when no other persistent owner
-remains. It cannot fail partway through.
+`drop` executes the recursive drop algorithm of
+[`clone-drop.md`](clone-drop.md). It requires a leaf persistent binding of
+mode `mutates` or `shares`, removes that binding, and reclaims its target only
+when no other persistent owner remains. It cannot fail partway through.
 
 `guess y is τ` observes the symbol of y's target. If it is τ, execution
 continues and binding y is annotated `@ τ`; otherwise execution becomes stuck.
@@ -323,7 +348,7 @@ The heap is unchanged either way. Pivot and jump are specified below.
 
 ### Slot swaps
 
-Let m be the current mutator, y a leaf `borrows+mutates` binding annotated
+Let m be the current mutator, y an s-clear `borrows+mutates` binding annotated
 `@ τ` targeting u, s a persistent leaf slot of shape(τ) with mode μ, and z a
 leaf persistent binding of mode μ in Fₘ. The instruction
 `let x = swap y at s with z` performs one composite step:
@@ -336,7 +361,7 @@ leaf persistent binding of mode μ in Fₘ. The instruction
    Fᵤ. Since z is a leaf, its tree is this single edge.
 
 The fresh local binding x denotes x′; z is gone from Δ. The binding y is
-unchanged and remains a leaf. The target nodes and their outgoing slots are
+unchanged and remains s-clear. The target nodes and their outgoing slots are
 unchanged, as are all other slots of u. Both exchanged edges have mode μ, so
 the reference count of each target is unchanged. Since `take` and `give`
 preserve H1–H5, their composition does too, and no continuation-level state
@@ -412,10 +437,10 @@ the slots of shape(τ).
 ## Loan checker
 
 The loan checker is a static analysis of the commands in a program. It checks
-modes, lender links, leaf access in the current binding forest, affine use,
-and known target symbols. Using symbol annotations and shapes, it discharges
-every target-node shape check. It does not inspect data types or prove that
-every jump finds a matching case.
+modes, lender links, whole-node and branch-specific access in the current
+binding forest, affine use, and known target symbols. Using symbol annotations
+and shapes, it discharges every target-node shape check. It does not inspect
+data types or prove that every jump finds a matching case.
 
 ### Goals
 
@@ -426,11 +451,11 @@ For every program accepted by the loan checker:
    jump are decided at run time. No composite instruction begins with an
    unmet precondition and none fails partway through.
 2. At every operation boundary, the current binding context describes exactly
-   the edges of Fₘ with matching modes and lenders; every symbol
-   annotation is correct; every node matches its symbol's shape; and at every
-   jump the binding forest realizes the jump symbol's shape under the chosen
-   realization. Immediately after a pivot it describes the edges of the new
-   mutator.
+   the edges of Fₘ with matching modes, lenders, and known branch labels;
+   every symbol annotation is correct; every node matches its symbol's shape;
+   and at every jump the binding forest realizes the jump symbol's shape under
+   the chosen realization. Immediately after a pivot it describes the edges
+   of the new mutator.
 3. There is no implicit duplication or cleanup of affine pointers. Every loan
    remains represented in a lending forest, is explicitly discarded, is
    explicitly copied when non-affine, or moves as part of a whole tree. A jump
@@ -465,8 +490,9 @@ is accepted from its initial context.
 For `case τ.s is σ`, the initial context contains one binding named by each
 slot t of shape(τ). Binding t has the slot's declared mode and lender and is
 annotated `@ σ` exactly when t = s, so the case uses the identity realization.
-Every name introduced by a rule must be fresh. Write sym(y) for the optional
-symbol annotation on binding y.
+Loan bindings obtained from a shape have unknown branch annotations, because
+shapes do not record target symbols. Every name introduced by a rule must be
+fresh. Write sym(y) for the optional symbol annotation on binding y.
 
 The judgement is syntax-directed. After each nonterminal statement, the rest of
 the command is checked in the updated Δ. The rules are:
@@ -476,38 +502,45 @@ the command is checked in the updated Δ. The rules are:
 - **Borrow.** `let x = &y`, `let x = &*y`, or `let x = &$y` requires y to be a
   leaf persistent binding or a leaf loan, and the selected loan mode must be
   permitted from y by the heap borrowing or reborrowing rule. Add a fresh leaf
-  borrower x of y with that mode, and with `sym(x) = sym(y)`.
+  borrower x of y with that mode, `sym(x) = sym(y)`, and branch annotation
+  `self`.
 - **Copy.** `let x = copy y` requires y to be a leaf `borrows` or
   `borrows+shares` loan. Add a leaf co-borrower x with y's mode and lender,
-  with `sym(x) = sym(y)`. The source y remains a leaf.
+  its branch annotation, and `sym(x) = sym(y)`. The source y remains a leaf.
 - **Dereference.** `let x = &y.s`, `let x = &*y.s`, or `let x = &$y.s`
   requires y to be a loan annotated `@ τ`, and shape(τ) to have slot s. The
-  selected loan mode, the modes of y and s, and their mutably-clear or leaf
-  conditions must satisfy the heap dereference rule. Add a borrower x of y
-  with the selected mode and no symbol annotation.
-- **Swap.** `let x = swap y at s with z` requires y to be a leaf
+  first persistent step of the supporting path for slot s is s itself when s
+  is persistent, and the persistent support root slot when s is a loan.
+  Calling that branch b, a read-only dereference requires y to be
+  b-mutably-clear and slot s to be mutably clear; a mutable dereference
+  requires y to be b-clear and slot s to be a leaf. Add a borrower x of y with
+  the selected mode, branch annotation b, and no symbol annotation.
+- **Swap.** `let x = swap y at s with z` requires y to be an s-clear
   `borrows+mutates` binding annotated `@ τ`, and s to be a persistent leaf
   slot of shape(τ), with mode μ. It also requires z to be a leaf persistent
   binding of mode μ. Remove z and add a fresh binding x of mode μ with no
-  symbol annotation. Binding y is unchanged.
+  symbol or branch annotation. Binding y is unchanged.
 - **Demotion, fix, and `$`.** Each requires the corresponding heap
   primitive's precondition and makes the same change to y, preserving y's
-  symbol annotation.
+  symbol annotation. Demotion preserves a loan's branch annotation; fix and
+  `$` make the binding persistent and therefore remove its branch annotation.
 - **Discard.** `discard y` requires a loan binding. Remove y, splice its
-  borrowers onto its lender, and keep their symbol annotations. It does not
-  apply to a `shares` pointer.
+  borrowers onto its lender, and keep their symbol annotations. A spliced
+  borrower's branch becomes y's branch when y's branch is not `self`; when it
+  is `self`, the borrower's branch is unchanged. It does not apply to a
+  `shares` pointer.
 - **Drop.** `drop y` requires a leaf persistent binding of mode `mutates` or
   `shares` and removes it.
 - **Guess.** `guess y is τ` requires sym(y) to be absent and adds `@ τ`
-  without changing y's mode or lender. No other condition is needed because
-  observing a symbol is not a heap access.
+  without changing y's mode, lender, or branch annotation. No other condition
+  is needed because observing a symbol is not a heap access.
 - **Pivot.** `pivot y as z is τ` requires y to be a leaf persistent `mutates`
   binding annotated `@ σ`, with shape(σ) and shape(τ) both existing, and z to
   be fresh and distinct from every slot name of shape(σ). Let Γ = Δ\{y};
   there must be a realization π with Γ ⊨_π τ. The new context contains
   bindings named by the slots of shape(σ), with their declared modes and
-  lenders and no symbol annotations, together with the fresh persistent
-  binding `*z @ τ`.
+  lenders, unknown branch annotations for loans, and no symbol annotations,
+  together with the fresh persistent binding `*z @ τ`.
 - **Jump.** `jump τ.s` requires s to be a slot of shape(τ) and
   Δ ⊨_π τ for some π. It is terminal. On observing the target symbol σ of
   binding π(s), it enters `case τ.s is σ` in its initial context; if there
@@ -516,9 +549,10 @@ the command is checked in the updated Δ. The rules are:
 ### Soundness proof
 
 Let the **context invariant** say that Δ maps bijectively to Eₘ preserving
-modes and lenders; let the **shape invariant** say that every node has exactly
-the slots of its symbol; and let the **symbol invariant** say that every
-annotated binding targets a node of its annotated symbol.
+modes, lenders, and every known branch annotation; an unknown branch annotation
+places no requirement on the edge. Let the **shape invariant** say that every
+node has exactly the slots of its symbol; and let the **symbol invariant** say
+that every annotated binding targets a node of its annotated symbol.
 
 **Theorem (Loan-checker soundness).** Let Π be a well-moded program. Start at
 an operation boundary satisfying H1–H5, the context, shape, and symbol
@@ -538,12 +572,18 @@ discards all other annotations. At a pivot, y's annotation confirms u's
 symbol σ before u becomes mutator, while the old mutator receives τ and its
 reverse binding `@ τ`; other annotations are discarded.
 
-Each static rule updates Δ exactly as its heap operation updates Eₘ, so
-context correspondence is preserved. Construction creates a fresh node with
-its declared slot modes and lenders; `pivot` makes the old mutator a node
-whose remaining edges realize shape(τ), and makes u a mutator whose edges
-already match shape(σ). Swap replaces the target of one persistent leaf slot
-by another persistent leaf edge of the same mode, so u keeps its shape and its
+Each static rule updates Δ exactly as its heap operation updates Eₘ,
+including known branch annotations: borrow creates `self`, copy inherits its
+source branch, dereference records the first persistent branch of its selected
+slot, demotion preserves the branch, and discard composes the discarded branch
+with each spliced borrower as specified by H3. A binding introduced from a
+shape receives an unknown branch, which is a valid conservative annotation.
+Thus context correspondence is preserved. Construction creates a fresh node
+with its declared slot modes and lenders and moves existing internal lender
+and branch structure unchanged; `pivot` makes the old mutator a node whose
+remaining edges realize shape(τ), and makes u a mutator whose edges already
+match shape(σ). Swap replaces the target of one persistent leaf slot by
+another persistent leaf edge of the same mode, so u keeps its shape and its
 lending forest structure. No other instruction changes a node's outgoing
 slots. Hence the shape invariant is preserved.
 
@@ -552,10 +592,10 @@ proof in [`heap.md`](heap.md). Construction composes allocation, a mutable
 access loan, whole-tree gives, and discard; its static premise ensures the
 give conditions. Drop is the finite composition in
 [`clone-drop.md`](clone-drop.md); it requires only a leaf persistent binding.
-Swap composes a whole-tree take from the target's
-persistent leaf slot with a whole-tree give into the resulting vacant slot;
-the static premises ensure that both authorising pointers are leaves and that
-the given tree is distinct from the authorising loan. Thus no composite
+Swap composes a whole-tree take from the target's persistent leaf slot with a
+whole-tree give into the resulting vacant slot; the static premise ensures
+that the authorising pointer is clear on that slot and that the given tree is
+distinct from the authorising loan. Thus no composite
 instruction can begin with an unmet precondition or fail partway through. The
 static rules check all source-side and target-node preconditions using the
 shape and symbol invariants. `guess` and `jump` change no heap edge or

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from lslc.continuation import (
+    EMPTY_BRANCH,
     Binding,
     BorrowOp,
     Case,
@@ -30,9 +31,12 @@ from lslc.continuation import (
     check_command,
     format_cont_program,
     is_leaf,
+    is_branch_clear,
+    is_branch_mutably_clear,
     is_mutably_clear,
     prepend_ops,
     realize,
+    resolved_branch,
     shape_context,
     validate_context,
     validate_shape,
@@ -70,8 +74,9 @@ def borrows_shares(lender: str) -> Mode:
 def binding(
     mode: Mode,
     symbol: str | None = None,
+    branch: str | None = None,
 ) -> Binding:
-    return Binding(mode, symbol)
+    return Binding(mode, symbol, branch)
 
 
 def shapes(*items: Shape) -> dict[str, Shape]:
@@ -160,6 +165,10 @@ def test_validate_context_rules() -> None:
             }
         )
     validate_context({"s": binding(shares(), None)})
+    with pytest.raises(ContinuationError, match="branch label"):
+        validate_context(
+            {"r": binding(mutates(), None, EMPTY_BRANCH)}
+        )
     with pytest.raises(ContinuationError, match="non-mutable ancestor"):
         validate_context(
             {
@@ -187,6 +196,23 @@ def test_context_helpers() -> None:
     }
     assert is_mutably_clear(clear, "r")
     assert not is_leaf(clear, "r")
+
+    branched = {
+        "p": binding(borrows("r"), None, EMPTY_BRANCH),
+        "left": binding(borrows_mutates("p"), None, "left"),
+        "deep": binding(borrows("left"), None, "tail"),
+        "right": binding(borrows("p"), None, "right"),
+    }
+    assert resolved_branch(branched, "p", "left") == "left"
+    assert resolved_branch(branched, "p", "deep") == "left"
+    assert resolved_branch(branched, "p", "right") == "right"
+    assert not is_branch_clear(branched, "p", "left")
+    assert is_branch_clear(branched, "p", "other")
+    assert not is_branch_mutably_clear(branched, "p", "left")
+    assert is_branch_mutably_clear(branched, "p", "other")
+    unknown = {"p": binding(borrows("r")), "q": binding(borrows("p"))}
+    assert resolved_branch(unknown, "p", "q") is None
+    assert not is_branch_clear(unknown, "p", "left")
 
 
 def test_shape_context_and_realization() -> None:
@@ -321,19 +347,21 @@ def test_borrow_positive_cases() -> None:
         "s": binding(shares(), "%Leaf"),
     }
     got = apply_op(ctx, BorrowOp("r", B, "m"), mapping)
-    assert got["r"] == binding(borrows("m"), "%Leaf")
+    assert got["r"] == binding(borrows("m"), "%Leaf", EMPTY_BRANCH)
     got = apply_op(ctx, BorrowOp("r", BM, "m"), mapping)
     assert got["r"].mode == borrows_mutates("m")
+    assert got["r"].branch == EMPTY_BRANCH
     got = apply_op(ctx, BorrowOp("r", BS, "s"), mapping)
-    assert got["r"] == binding(borrows_shares("s"), "%Leaf")
+    assert got["r"] == binding(borrows_shares("s"), "%Leaf", EMPTY_BRANCH)
     got = apply_op(ctx, BorrowOp("r", B, "s"), mapping)
-    assert got["r"] == binding(borrows("s"), "%Leaf")
+    assert got["r"] == binding(borrows("s"), "%Leaf", EMPTY_BRANCH)
 
     reborrow = {
         "root": binding(mutates(), None),
         "bm": binding(borrows_mutates("root"), "%Leaf"),
     }
     assert apply_op(reborrow, BorrowOp("r", BM, "bm"), mapping)["r"].mode == borrows_mutates("bm")
+    assert apply_op(reborrow, BorrowOp("r", BM, "bm"), mapping)["r"].branch == EMPTY_BRANCH
     assert apply_op(reborrow, BorrowOp("r", B, "bm"), mapping)["r"].mode == borrows("bm")
     shared_reborrow = {
         "root": binding(shares(), None),
@@ -377,6 +405,9 @@ def test_copy_rules() -> None:
     assert got["r"] == ctx["r"]
     got = apply_op(ctx, CopyOp("bs2", "bs"), mapping)
     assert got["bs2"] == binding(borrows_shares("s"), "%Leaf")
+    branched = {"m": binding(mutates()),
+                "r": binding(borrows("m"), "%Leaf", "left")}
+    assert apply_op(branched, CopyOp("r2", "r"), mapping)["r2"].branch == "left"
 
     with pytest.raises(ContinuationError, match="copyable loan"):
         apply_op({"m": binding(mutates())}, CopyOp("c", "m"), mapping)
@@ -419,16 +450,17 @@ def test_deref_rules() -> None:
         DIRTY_SHAPE,
         MUTABLE_LEAF_SHAPE,
         SHARES_LEAF_SHAPE,
+        PAIR,
     )
     root = binding(mutates(), "%DerefShape")
     source = binding(borrows("root"), "%DerefShape")
     ctx = {"root": root, "src": source}
     got = apply_op(ctx, DerefOp("x", "src", "m", B), mapping)
-    assert got["x"] == binding(borrows("src"), None)
+    assert got["x"] == binding(borrows("src"), None, "m")
     got = apply_op(ctx, DerefOp("x", "src", "bs", B), mapping)
     assert got["x"].mode == borrows("src")
     got = apply_op(ctx, DerefOp("x", "src", "s", BS), mapping)
-    assert got["x"] == binding(borrows_shares("src"), None)
+    assert got["x"] == binding(borrows_shares("src"), None, "s")
     got = apply_op(ctx, DerefOp("x", "src", "bs", BS), mapping)
     assert got["x"].mode.kind is BS
 
@@ -443,6 +475,27 @@ def test_deref_rules() -> None:
     }
     got = apply_op(nonleaf_source, DerefOp("x", "src", "m", B), mapping)
     assert got["x"].mode == borrows("src")
+
+    disjoint = {
+        "root": root,
+        "src": binding(borrows_mutates("root"), "%Pair", EMPTY_BRANCH),
+        "left": binding(borrows_mutates("src"), None, "a"),
+    }
+    got = apply_op(disjoint, DerefOp("x", "src", "b", BM), mapping)
+    assert got["x"] == binding(borrows_mutates("src"), None, "b")
+    with pytest.raises(ContinuationError, match="not clear in the selected branch"):
+        apply_op(disjoint, DerefOp("x", "src", "a", BM), mapping)
+    read_other = apply_op(disjoint, DerefOp("x", "src", "b", B), mapping)
+    assert read_other["x"] == binding(borrows("src"), None, "b")
+
+    deeper = {
+        "root": root,
+        "src": binding(borrows_mutates("root"), "%Pair", EMPTY_BRANCH),
+        "left": binding(borrows_mutates("src"), "%Pair", "a"),
+        "deep": binding(borrows_mutates("left"), None, "a"),
+    }
+    got = apply_op(deeper, DerefOp("x", "left", "b", BM), mapping)
+    assert got["x"] == binding(borrows_mutates("left"), None, "b")
 
     dirty_source = {
         "root": root,
@@ -462,7 +515,7 @@ def test_deref_rules() -> None:
         apply_op(ctx, DerefOp("x", "src", "m", BS), mapping)
     with pytest.raises(ContinuationError, match="requires a mutable loan"):
         apply_op(ctx, DerefOp("x", "src", "m", BM), mapping)
-    with pytest.raises(ContinuationError, match="not a leaf"):
+    with pytest.raises(ContinuationError, match="not clear in the selected branch"):
         apply_op(
             {"root": root, "src": binding(borrows_mutates("root"), "%DerefShape"),
              "read": binding(borrows("src"))},
@@ -554,13 +607,20 @@ def test_swap_rules() -> None:
             SwapOp("old", "recv", "a", "repl"),
             mapping,
         )
-    with pytest.raises(ContinuationError, match="not a leaf"):
+    with pytest.raises(ContinuationError, match="not clear in the selected branch"):
         apply_op(
             {"root": root, "recv": receiver, "repl": replacement,
              "extra": binding(borrows("recv"))},
             SwapOp("old", "recv", "a", "repl"),
             mapping,
         )
+    got = apply_op(
+        {"root": root, "recv": receiver, "repl": replacement,
+         "extra": binding(borrows("recv"), None, "b")},
+        SwapOp("old", "recv", "a", "repl"),
+        mapping,
+    )
+    assert set(got) == {"root", "recv", "extra", "old"}
     with pytest.raises(ContinuationError, match="receiver has no known symbol"):
         apply_op(
             {"root": root, "recv": binding(borrows_mutates("root")),
@@ -633,6 +693,28 @@ def test_demote_fix_and_share_rules() -> None:
         apply_op({"x": binding(shares(), None)}, FixOp("x"), mapping)
     with pytest.raises(ContinuationError, match="requires a borrows\\+shares"):
         apply_op({"x": binding(borrows("m"))}, ShareOp("x"), mapping)
+
+
+def test_discard_splices_branch_labels() -> None:
+    ctx = {
+        "root": binding(mutates(), "%Pair"),
+        "p": binding(borrows_mutates("root"), "%Pair", EMPTY_BRANCH),
+        "middle": binding(borrows_mutates("p"), "%Pair", "a"),
+        "deep": binding(borrows_mutates("middle"), None, "b"),
+    }
+    got = apply_op(ctx, DiscardOp("middle"), shapes(PAIR))
+    assert got["deep"].mode == borrows_mutates("p")
+    assert got["deep"].branch == "a"
+
+    same_target = {
+        "root": binding(mutates(), "%Pair"),
+        "p": binding(borrows_mutates("root"), "%Pair", EMPTY_BRANCH),
+        "middle": binding(borrows("p"), "%Pair", EMPTY_BRANCH),
+        "deep": binding(borrows("middle"), None, "b"),
+    }
+    got = apply_op(same_target, DiscardOp("middle"), shapes(PAIR))
+    assert got["deep"].mode == borrows("p")
+    assert got["deep"].branch == "b"
 
 
 def test_guess_rules() -> None:

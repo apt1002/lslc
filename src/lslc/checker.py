@@ -1139,13 +1139,8 @@ class SourceChecker:
             if frame_shape.slot_map[name].mode.kind
             is ModeKind.BORROWS_MUTATES
         ]
-        if len(loan_slot_names) > 1 and mutable_root_names:
-            raise self.fail(
-                f"{description}: multiple return-supported frame loans "
-                f"cannot include an affine mutable loan"
-            )
-        if mutable_root_names:
-            mutable_root_value = ret_operands[mutable_root_names[0]]
+        for mutable_root_name in mutable_root_names:
+            mutable_root_value = ret_operands[mutable_root_name]
             if mutable_root_value.name not in current.bindings:
                 raise self.fail(
                     f"{description}: mutable return-supported operand is "
@@ -1264,46 +1259,26 @@ class SourceChecker:
                 ),
                 context=f"frame loan for {root_slot_name}",
             )
-            emit(
-                DiscardOp(base),
-                context=f"splice frame loan {root_slot_name} onto ret",
-            )
             frame_mapping[root_slot_name] = root_loan
 
         if loan_slot_names:
-            if len(loan_slot_names) == 1:
-                root_slot_name = loan_slot_names[0]
-                root_slot = frame_shape.slot_map[root_slot_name]
-                base_kind = (
-                    ModeKind.BORROWS_MUTATES
-                    if root_slot.mode.kind is ModeKind.BORROWS_MUTATES
-                    else ModeKind.BORROWS
-                )
-                base = self.fresh_name()
-                emit(
-                    BorrowOp(base, base_kind, ret_name),
-                    paths={base: ()},
-                    context="return support loan",
-                )
+            base_kind = (
+                ModeKind.BORROWS_MUTATES
+                if mutable_root_names
+                else ModeKind.BORROWS
+            )
+            base = self.fresh_name()
+            emit(
+                BorrowOp(base, base_kind, ret_name),
+                paths={base: ()},
+                context="return access loan",
+            )
+            for root_slot_name in loan_slot_names:
                 attach_loan(root_slot_name, base)
-            else:
-                base0 = self.fresh_name()
-                emit(
-                    BorrowOp(base0, ModeKind.BORROWS, ret_name),
-                    paths={base0: ()},
-                    context="return access loan",
-                )
-                bases = [base0]
-                for _ in range(1, len(loan_slot_names)):
-                    base = self.fresh_name()
-                    emit(
-                        CopyOp(base, base0),
-                        paths={base: ()},
-                        context="return access loan copy",
-                    )
-                    bases.append(base)
-                for root_slot_name, base in zip(loan_slot_names, bases):
-                    attach_loan(root_slot_name, base)
+            emit(
+                DiscardOp(base),
+                context="splice frame loans onto ret",
+            )
 
         if set(frame_mapping) != set(frame_shape.slot_map):
             raise self.fail(

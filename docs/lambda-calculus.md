@@ -266,9 +266,9 @@ The expression forms have the following intended roles:
 - `&`, `&*`, and `&$` introduce explicit loans of the corresponding modes.
 - `swap e at s with e′` replaces a persistent capture slot of the object
   selected by `e` with the persistent value supplied by `e′`, and returns the
-  displaced value. The receiver must be a leaf `borrows+mutates` binding and
-  the replacement a leaf persistent binding of the slot's mode; the receiver
-  and its captures are not copied.
+  displaced value. The receiver must be a `borrows+mutates` binding that is
+  clear on the selected branch, and the replacement a leaf persistent binding
+  of the slot's mode; the receiver and its captures are not copied.
 - `return` sends a persistent result to the current return continuation after
   all call-local loans have been discharged.
 
@@ -352,9 +352,9 @@ into explicit continuation steps, and the result of each completed step is a
 named binding in the next continuation's context. Earlier results that are
 still needed remain live while later subexpressions are checked. Thus a
 later effect that would consume the support of an earlier loan, make a needed
-pointer non-leaf, or acquire incompatible overlapping access simply fails the
-loan-checker rule for the next generated continuation. No separate alias
-analysis over unsequenced expression trees is needed.
+pointer unavailable on a branch it needs, or acquire incompatible overlapping
+access simply fails the loan-checker rule for the next generated continuation.
+No separate alias analysis over unsequenced expression trees is needed.
 
 For a `let`, the initialiser is evaluated completely before the body is
 checked in the extended context. For an object construction
@@ -363,18 +363,19 @@ construction the resulting bindings must identify a disjoint union of whole
 capture trees, so a loan capture is not moved without its lender. The selected
 trees move into the fresh object node as one composite step.
 
-For a method call `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler
-evaluates receiver `e₀` first, followed by the arguments `e₁, ..., eₙ` from left
-to right, preserving the bindings needed for the call. No automatic loan is
-inserted. Generated intermediate continuations retain the receiver and every
-already evaluated argument with their exact modes and lending relations. A
-later argument that conflicts with one of those retained values is rejected
-while that intermediate continuation is checked. Only after all operands have
-succeeded does the compiler read their modes, form the `(M, signature)` pair
-with the call's return prefix, select the method symbol, build the return
-continuation and persistent method frame, pivot into the frame, and dispatch
-with a jump. The receiver's object symbol is not consulted during compilation.
-No temporary binding is silently duplicated or copied for dispatch.
+For a method call `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the
+compiler evaluates receiver `e₀` first, followed by the arguments
+`e₁, ..., eₙ` from left to right, preserving the bindings needed for the
+call. No automatic loan is inserted. Generated intermediate continuations
+retain the receiver and every already evaluated argument with their exact
+modes and lending relations. A later argument that conflicts with one of those
+retained values is rejected while that intermediate continuation is checked.
+Only after all operands have succeeded does the compiler read their modes,
+form the `(M, signature)` pair with the call's return prefix, select the
+method symbol, build the return continuation and persistent method frame,
+pivot into the frame, and dispatch with a jump. The receiver's object symbol
+is not consulted during compilation. No temporary binding is silently
+duplicated or copied for dispatch.
 
 For `match e as x`, evaluate `e` once and bind `x` to the resulting object
 without changing its mode or identity. Inspect the object symbol and enter
@@ -393,20 +394,22 @@ Source-level mutation is performed only through a `borrows+mutates` loan. A
 while a `shares` binding cannot; there is no implicit mode upgrade. The
 expression `swap e₀ at s with e₁` is evaluated as follows.
 
-1. Evaluate `e₀` to a leaf `borrows+mutates` binding `y` pointing to a node
+1. Evaluate `e₀` to a `borrows+mutates` binding `y` pointing to a node
    `u`. The source checker must know `u`'s object symbol so that it can inspect
    the corresponding capture shape; otherwise it rejects the swap rather than
    adding a run-time shape guard. Slot `s` must be a persistent leaf slot of
    that shape, with mode μ. Persistent leaf means both that `s` is persistent
    and that no declared loan capture has `s` as an indirect lender, so the
-   whole tree rooted at `s` is the single edge `u.s`.
+   whole tree rooted at `s` is the single edge `u.s`. The receiver must be
+   clear on branch `s`: no borrower of `y` may lie in branch `s` or occupy the
+   whole target of `y`. Borrowers in disjoint branches of `u` are allowed.
 2. Evaluate `e₁` to a leaf persistent binding `z` of mode μ. During this
    evaluation `y` and all earlier live results remain in the intermediate
    continuation context, so any conflicting side-effect of `e₁` is rejected.
 3. Atomically replace the persistent edge `u.s` by the edge represented by
    `z` and return the displaced tree in a fresh binding `x` of mode μ. The
-   binding `y` is unchanged and remains a leaf; the replacement `z` is
-   consumed. No empty-slot state is visible at the source level.
+   binding `y` is unchanged and remains clear on branch `s`; the replacement
+   `z` is consumed. No empty-slot state is visible at the source level.
 
 The compiler lowers the atomic step directly to the continuation-calculus
 `swap`, which in turn is a whole-tree `take` followed by a whole-tree `give`.
@@ -436,10 +439,12 @@ operand's target becomes the target of the frame loan, and its supporting
 persistent tree is captured in the return continuation. In particular, a
 receiver borrowed as `self` remains the same node whose supporting persistent
 tree is captured by the return continuation; it is not copied. Call setup
-rebuilds each frame loan by borrowing `ret` and dereferencing the corresponding
-captured support slot. Because `ret` can be borrowed mutably only once, a call
-cannot construct more than one loan slot when any one of them is
-`borrows+mutates`.
+borrows `ret` once--mutably when any frame loan is mutable and read-only
+otherwise--dereferences every captured support slot through that access loan,
+and then discards the access loan so all frame loans splice directly onto
+`ret`. Multiple `borrows+mutates` slots are allowed when their rebuilt support
+branches are disjoint. A mutable loan operand must still be a leaf in the
+caller's forest because its captured support slot is dereferenced mutably.
 
 The compiler pivots explicitly into the invocation frame and drops the unused
 reverse binding. Its slots become the new bindings `ret`, `self`, and the
@@ -519,8 +524,9 @@ The compilation is structured as follows:
 3. Compile object construction as a composite step that moves whole capture
    trees into a fresh node of symbol `C` and discards temporary access loans.
 4. Compile `swap e₀ at s with e₁` by evaluating the receiver and replacement
-   in that order, checking the resulting leaf bindings, emitting the atomic
-   continuation-level `swap`, and continuing with the displaced value.
+   in that order, checking the branch-clear receiver and leaf replacement,
+   emitting the atomic continuation-level `swap`, and continuing with the
+   displaced value.
 5. Compile method calls by evaluating receiver and arguments, constructing the
    return continuation with its `retval` placeholder, and a persistent frame
    of the selected method symbol, pivoting
@@ -562,21 +568,21 @@ The source-mode checker must establish all of the following:
    whose persistent `retval` slot of the return mode holds an `%Unset`
    placeholder; a `match` binds its discriminant without cloning or moving
    captures. A swap requires
-   a leaf `borrows+mutates` receiver with a known object symbol, a persistent
-   leaf slot of that object's capture shape, and a leaf replacement of the
-   slot's mode; it consumes the replacement, returns the displaced value, and
-   leaves the receiver binding usable. Retaining a shared or borrowed value
-   does not require ownership of that value. A return case swaps the
-   persistent result only into the return continuation's persistent leaf
-   `retval` slot, using a `borrows+mutates` loan derived from `ret` after the
-   return jump.
-5. Every operation whose heap primitive requires a leaf or mutably-clear target
-   has that requirement checked statically, using known symbol shapes where
-   target structure is needed. The only run-time symbol checks are a source
-   `guess`, the case lookup at a `match` jump, and the case lookup at a method
-   jump; a failed guess or unmatched object case gets stuck. In particular,
-   sequencing continuations check every operand result and loan conflict before
-   the next side-effect is evaluated.
+   a `borrows+mutates` receiver clear on the selected branch with a known
+   object symbol, a persistent leaf slot of that object's capture shape, and a
+   leaf replacement of the slot's mode; it consumes the replacement, returns
+   the displaced value, and leaves the receiver binding usable. Retaining a
+   shared or borrowed value does not require ownership of that value. A
+   return case swaps the persistent result only into the return continuation's
+   persistent leaf `retval` slot, using a `borrows+mutates` loan derived from
+   `ret` after the return jump.
+5. Every operation whose heap primitive requires a leaf, branch-clear, or
+   mutably-clear target has that requirement checked statically, using known
+   symbol shapes where target structure is needed. The only run-time symbol
+   checks are a source `guess`, the case lookup at a `match` jump, and the case
+   lookup at a method jump; a failed guess or unmatched object case gets stuck.
+   In particular, sequencing continuations check every operand result and loan
+   conflict before the next side-effect is evaluated.
 6. The compiled continuation program is well-moded and preserves the
    continuation invariants.
 

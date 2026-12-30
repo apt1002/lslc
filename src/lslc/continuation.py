@@ -10,6 +10,9 @@ class ContinuationError(ValueError):
     pass
 
 
+EMPTY_BRANCH = ""
+
+
 @dataclass(frozen=True)
 class SlotDecl:
     name: str
@@ -30,6 +33,7 @@ class Shape:
 class Binding:
     mode: Mode
     symbol: str | None = None
+    branch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +214,10 @@ def validate_shape(shape: Shape) -> None:
 
 def validate_context(ctx: Mapping[str, Binding]) -> None:
     for name, binding in ctx.items():
+        if binding.mode.is_persistent and binding.branch is not None:
+            raise ContinuationError(
+                f"persistent binding {name!r} has a branch label"
+            )
         if binding.mode.is_loan:
             lender = binding.mode.lender
             if lender is None:
@@ -281,6 +289,47 @@ def is_mutably_clear(ctx: Mapping[str, Binding], name: str) -> bool:
     return True
 
 
+def resolved_branch(
+    ctx: Mapping[str, Binding], ancestor: str, descendant: str
+) -> str | None:
+    branches: list[str | None] = []
+    cursor = descendant
+    while cursor != ancestor:
+        branches.append(ctx[cursor].branch)
+        parent = ctx[cursor].mode.lender
+        if parent is None:
+            raise ContinuationError(
+                f"binding {descendant!r} is not a borrower of {ancestor!r}"
+            )
+        cursor = parent
+    for branch in reversed(branches):
+        if branch is None:
+            return None
+        if branch != EMPTY_BRANCH:
+            return branch
+    return EMPTY_BRANCH
+
+
+def is_branch_clear(ctx: Mapping[str, Binding], name: str, slot: str) -> bool:
+    for descendant in descendants(ctx, name):
+        branch = resolved_branch(ctx, name, descendant)
+        if branch is None or branch in (EMPTY_BRANCH, slot):
+            return False
+    return True
+
+
+def is_branch_mutably_clear(
+    ctx: Mapping[str, Binding], name: str, slot: str
+) -> bool:
+    for descendant in descendants(ctx, name):
+        if ctx[descendant].mode.kind is not ModeKind.BORROWS_MUTATES:
+            continue
+        branch = resolved_branch(ctx, name, descendant)
+        if branch is None or branch in (EMPTY_BRANCH, slot):
+            return False
+    return True
+
+
 def shape_descendants(shape: Shape, root: str) -> set[str]:
     result: set[str] = set()
     changed = True
@@ -308,6 +357,16 @@ def slot_is_mutably_clear(shape: Shape, name: str) -> bool:
     return True
 
 
+def slot_support_root(shape: Shape, name: str) -> str:
+    cursor = name
+    while not shape.slot_map[cursor].mode.is_persistent:
+        lender = shape.slot_map[cursor].mode.lender
+        if lender is None:
+            raise AssertionError("validated loan slot has no lender")
+        cursor = lender
+    return cursor
+
+
 def shape_context(
     shape: Shape,
     *,
@@ -317,7 +376,7 @@ def shape_context(
     ctx: dict[str, Binding] = {}
     for slot in shape.slots:
         symbol = target_symbol if selector is not None and slot.name == selector else None
-        ctx[slot.name] = Binding(slot.mode, symbol)
+        ctx[slot.name] = Binding(slot.mode, symbol, None)
     validate_context(ctx)
     return ctx
 
@@ -465,7 +524,7 @@ def apply_op(
                 )
         for name in selected_set:
             del new[name]
-        new[op.result] = Binding(Mode(ModeKind.MUTATES), op.symbol)
+        new[op.result] = Binding(Mode(ModeKind.MUTATES), op.symbol, None)
     elif isinstance(op, BorrowOp):
         if not op.kind.is_loan:
             raise ContinuationError("borrow: result mode must be a loan mode")
@@ -477,14 +536,18 @@ def apply_op(
                 f"borrow: cannot borrow {op.kind.value} from "
                 f"{lender.mode.kind.value}"
             )
-        new[op.result] = Binding(Mode(op.kind, op.lender), lender.symbol)
+        new[op.result] = Binding(
+            Mode(op.kind, op.lender),
+            lender.symbol,
+            EMPTY_BRANCH,
+        )
     elif isinstance(op, CopyOp):
         _require_fresh(new, op.result)
         source = _require_binding(new, op.source, "copy")
         _require_leaf(new, op.source, "copy")
         if source.mode.kind not in (ModeKind.BORROWS, ModeKind.BORROWS_SHARES):
             raise ContinuationError("copy: source must be a copyable loan")
-        new[op.result] = Binding(source.mode, source.symbol)
+        new[op.result] = Binding(source.mode, source.symbol, source.branch)
     elif isinstance(op, DerefOp):
         _require_fresh(new, op.result)
         source = _require_binding(new, op.source, "deref")
@@ -502,9 +565,12 @@ def apply_op(
             raise ContinuationError(
                 f"deref: shape {source.symbol!r} has no slot {op.slot!r}"
             )
+        branch = slot_support_root(shape, op.slot)
         if op.kind in (ModeKind.BORROWS, ModeKind.BORROWS_SHARES):
-            if not is_mutably_clear(new, op.source):
-                raise ContinuationError("deref: source is not mutably clear")
+            if not is_branch_mutably_clear(new, op.source, branch):
+                raise ContinuationError(
+                    "deref: source is not mutably clear in the selected branch"
+                )
             if not slot_is_mutably_clear(shape, op.slot):
                 raise ContinuationError("deref: target slot is not mutably clear")
             if (
@@ -515,7 +581,10 @@ def apply_op(
                     "deref: borrows+shares requires a shared slot"
                 )
         elif op.kind is ModeKind.BORROWS_MUTATES:
-            _require_leaf(new, op.source, "deref")
+            if not is_branch_clear(new, op.source, branch):
+                raise ContinuationError(
+                    "deref: source is not clear in the selected branch"
+                )
             if source.mode.kind is not ModeKind.BORROWS_MUTATES:
                 raise ContinuationError(
                     "deref: mutable dereference requires a mutable loan"
@@ -530,11 +599,10 @@ def apply_op(
                 )
         else:
             raise ContinuationError("deref: invalid loan mode")
-        new[op.result] = Binding(Mode(op.kind, op.source))
+        new[op.result] = Binding(Mode(op.kind, op.source), None, branch)
     elif isinstance(op, SwapOp):
         _require_fresh(new, op.result)
         receiver = _require_binding(new, op.receiver, "swap")
-        _require_leaf(new, op.receiver, "swap")
         if receiver.mode.kind is not ModeKind.BORROWS_MUTATES:
             raise ContinuationError(
                 "swap: receiver must be a borrows+mutates loan"
@@ -555,12 +623,16 @@ def apply_op(
             raise ContinuationError("swap: target slot must be persistent")
         if not slot_is_leaf(shape, op.slot):
             raise ContinuationError("swap: target slot must be a leaf")
+        if not is_branch_clear(new, op.receiver, op.slot):
+            raise ContinuationError(
+                "swap: receiver is not clear in the selected branch"
+            )
         replacement = _require_binding(new, op.replacement, "swap")
         _require_leaf(new, op.replacement, "swap")
         if replacement.mode.kind is not slot.mode.kind:
             raise ContinuationError("swap: replacement has the wrong mode")
         del new[op.replacement]
-        new[op.result] = Binding(Mode(slot.mode.kind))
+        new[op.result] = Binding(Mode(slot.mode.kind), None, None)
     elif isinstance(op, DemoteOp):
         binding = _require_binding(new, op.name, "demote")
         _require_leaf(new, op.name, "demote")
@@ -572,24 +644,25 @@ def apply_op(
         new[op.name] = Binding(
             Mode(ModeKind.BORROWS, binding.mode.lender),
             binding.symbol,
+            binding.branch,
         )
     elif isinstance(op, FixOp):
         binding = _require_binding(new, op.name, "fix")
         _require_leaf(new, op.name, "fix")
         if binding.mode.kind is not ModeKind.MUTATES:
             raise ContinuationError("fix: requires a mutates binding")
-        new[op.name] = Binding(Mode(ModeKind.SHARES), binding.symbol)
+        new[op.name] = Binding(Mode(ModeKind.SHARES), binding.symbol, None)
     elif isinstance(op, ShareOp):
         binding = _require_binding(new, op.name, "share")
         _require_leaf(new, op.name, "share")
         if binding.mode.kind is not ModeKind.BORROWS_SHARES:
             raise ContinuationError("share: requires a borrows+shares loan")
-        new[op.name] = Binding(Mode(ModeKind.SHARES), binding.symbol)
+        new[op.name] = Binding(Mode(ModeKind.SHARES), binding.symbol, None)
     elif isinstance(op, GuessOp):
         binding = _require_binding(new, op.name, "guess")
         if binding.symbol is not None:
             raise ContinuationError("guess: binding already has a symbol")
-        new[op.name] = Binding(binding.mode, op.symbol)
+        new[op.name] = Binding(binding.mode, op.symbol, binding.branch)
     elif isinstance(op, PivotOp):
         source = _require_binding(new, op.source, "pivot")
         _require_leaf(new, op.source, "pivot")
@@ -614,7 +687,7 @@ def apply_op(
         del remaining[op.source]
         realize(remaining, new_shape)
         new = shape_context(source_shape)
-        new[op.result] = Binding(Mode(ModeKind.MUTATES), op.symbol)
+        new[op.result] = Binding(Mode(ModeKind.MUTATES), op.symbol, None)
     elif isinstance(op, DiscardOp):
         binding = _require_binding(new, op.name, "discard")
         if not binding.mode.is_loan:
@@ -623,9 +696,14 @@ def apply_op(
         parent = binding.mode.lender
         for name, borrower in list(new.items()):
             if borrower.mode.lender == op.name:
+                if binding.branch == EMPTY_BRANCH:
+                    branch = borrower.branch
+                else:
+                    branch = binding.branch
                 new[name] = Binding(
                     Mode(borrower.mode.kind, parent),
                     borrower.symbol,
+                    branch,
                 )
     elif isinstance(op, DropOp):
         binding = _require_binding(new, op.name, "drop")

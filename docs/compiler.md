@@ -34,6 +34,7 @@ The source language and target language live in different worlds:
 | lender `x` | resolved runtime name | lender edge in Fₘ |
 | object `C` | capture shape `C` | node symbol `C` |
 | method `C.M` | method symbol and case | frame symbol and jump |
+| branch annotation | `Binding.branch` | active edge's branch label |
 | loan path hint | `LiveBinding.path` | absent; used for splicing/restoration |
 
 No source syntax tree or source identifier exists in the heap. The heap sees
@@ -116,7 +117,8 @@ source names that are still live.
 The compiler's static state is a triple `Σ = (Δ, ρ, π)`.
 
 - `Δ` is the target binding context: runtime names mapped to continuation
-  `Binding` records. It records mode, lender, and optional symbol annotation.
+  `Binding` records. It records mode, lender, optional branch annotation, and
+  optional symbol annotation.
 - `ρ` is the source environment: source names in scope mapped to runtime names
   in `Δ`. Two source names can share a runtime name only when a `match` binder
   aliases its scrutinee. Consuming an affine runtime name removes all source
@@ -138,11 +140,16 @@ is never trusted as a run-time fact; S3 requires the recorded path to denote a
 real slot path, and symbol annotations are restored only when S4 guarantees
 them.
 
+Branch annotations in `Δ` are the first-step branch labels maintained by the
+target operations described in [`continuations.md`](continuations.md). The
+separate path hints in `π` are compiler-side full-path bookkeeping and are
+never consulted instead of the target checker's branch rules.
+
 The source compiler maintains the following static invariants:
 
 - **S1 (binding validity).** `Δ` passes `validate_context`: modes and lenders
-  are well formed, lender chains are acyclic, and mutable-loan ancestry is
-  mutable.
+  are well formed, branch annotations occur only on loans, lender chains are
+  acyclic, and mutable-loan ancestry is mutable.
 - **S2 (environment correspondence).** Every runtime name in `ρ` is in `Δ`,
   and `ρ` maps each source name to the binding it currently denotes. Consuming
   an affine binding removes every source alias to its runtime name. Consuming
@@ -376,25 +383,27 @@ The compiler emits
 
     let old = swap receiver at s with replacement
 
-The target rule checks that the receiver is a leaf `borrows+mutates` loan with
-known symbol, that `s` is a persistent leaf slot, that the replacement is a
-leaf persistent binding of the same mode. The displaced tree becomes `old`,
-with mode equal to the slot mode. If the receiver was a temporary loan, it is
-discarded after the swap; a persistent receiver used through an automatic loan
-remains a persistent binding in the caller. Thus `swap` does not require
-copying the receiver or its captures.
+The target rule checks that the receiver is a `borrows+mutates` loan with
+known symbol and is clear on branch `s`, that `s` is a persistent leaf slot,
+and that the replacement is a leaf persistent binding of the same mode. The
+displaced tree becomes `old`, with mode equal to the slot mode. If the receiver
+was a temporary loan, it is discarded after the swap; a persistent receiver
+used through an automatic loan remains a persistent binding in the caller.
+Thus `swap` does not require copying the receiver or its captures, and an
+existing loan in a disjoint branch does not prevent the swap.
 
 ## Method calls
 
 ### Evaluation and frame selection
 
-For `e₀.*M(e₁, ..., eₙ)` or `e₀.$M(e₁, ..., eₙ)`, the compiler evaluates
-`e₀` once without consuming it, then evaluates the arguments left to right
-without consuming, retaining all earlier values. No operand is automatically
-borrowed; passing a loan therefore uses an explicit `&`, `&*`, or `&$`
-expression at the call site. Method-call lowering does not inspect the
-receiver's symbol. Once all operands have been evaluated and are still live,
-the compiler reads their exact modes, forms the signature
+For a call `e₀.*M(e₁, ..., eₙ)` or
+`e₀.$M(e₁, ..., eₙ)`, the compiler evaluates `e₀` once without consuming
+it, then evaluates the arguments left to right without consuming, retaining
+all earlier values. No operand is automatically borrowed; passing a loan
+therefore uses an explicit `&`, `&*`, or `&$` expression at the call site.
+Method-call lowering does not inspect the receiver's symbol. Once all operands
+have been evaluated and are still live, the compiler reads their exact modes,
+forms the signature
 `(M, (self mode, argument modes...), return mode)` using the call's explicit
 return prefix, and looks up or registers its method target. The frame symbol
 `m` is fixed before frame construction.
@@ -424,14 +433,15 @@ The call-frame slots are divided into two groups:
    dereferencing that captured slot. No operand of a `ret`-supported slot may
    also be moved into a persistent frame slot.
 
-Two conservative restrictions apply to `ret`-supported loans. First, if there
-is more than one loan slot, none may be `borrows+mutates`: the frame loans
-must all be read-only so that one read borrow of `ret` can be copied for each
-of them. Second, when there is a mutable loan slot, its operand must have no
-descendant loans in the caller's binding context, because the captured support
-slot must be a leaf when dereferenced mutably from `ret`. The compiler rejects
-these cases before emitting the frame. For a persistent operand, any
-outstanding descendant loan is likewise rejected by the whole-tree check.
+One conservative restriction applies to mutable `ret`-supported loan operands:
+each such operand must have no descendant loans in the caller's binding
+context. The captured support slot must be a leaf when dereferenced mutably
+from `ret`, so the compiler rejects a mutable operand that still has a local
+borrower. For a persistent operand, any outstanding descendant loan is
+likewise rejected by the whole-tree check. Multiple loan slots are allowed,
+including more than one `borrows+mutates` slot. Whether their targets are
+compatible is decided by the branch-clear checks when the frame loans are
+rebuilt.
 
 Next the compiler allocates a fresh `%Unset` node, fixes it to `shares` when the
 method return mode is `shares`, and reserves a fresh runtime name for the
@@ -452,14 +462,15 @@ The invocation frame is then assembled with these slots:
 - each persistent frame slot receives its operand root;
 - each loan slot is rebuilt below `ret`.
 
-For a single loan slot, the compiler borrows `ret` as `borrows+mutates` when
-the slot is mutable and as `borrows` otherwise, dereferences the return
-continuation's captured slot for the operand, and discards the temporary
-borrow so the resulting loan is supported directly by `ret`. For multiple
-loan slots, the compiler borrows `ret` once as `borrows`, copies that access
-loan for each slot, dereferences each captured support slot, and discards each
-temporary borrow. The restriction above ensures these multiple slots are all
-read-only.
+For any nonempty collection of loan slots, the compiler borrows `ret` once as
+`borrows+mutates` when at least one slot is mutable and as `borrows`
+otherwise. It dereferences each captured support slot through that single
+access loan, then discards the access loan once, splicing all resulting frame
+loans directly onto `ret`. The target checker's branch-clear conditions allow
+read-only frame loans to share support branches, while mutable frame loans
+must use distinct branches from all earlier rebuilt loans. The mutable-operand
+leaf restriction ensures that every mutably dereferenced captured slot is a
+leaf in `%Callk`.
 
 Finally the compiler constructs the invocation frame node with symbol `m`,
 checks that the processed bindings are exactly the frame's slot bindings,
@@ -571,16 +582,17 @@ invariants.
   fresh `mutates` binding with the object's symbol.
 - Slot selection emits `DerefOp` with the expected loan kind and a path step
   `(s, C)`. The target preconditions require a known source symbol, a loan
-  source, a valid slot, and mutably-clear or leaf conditions. Discarding a
-  temporary receiver loan splices the result onto the receiver's lender and
-  concatenates its path hints. For a persistent receiver, an explicit
-  temporary borrow is created first, so the receiver remains a persistent edge
-  and the result is a loan supported below it.
+  source, a valid slot, source clearance on the selected branch, and a
+  mutably-clear or leaf target slot. Discarding a temporary receiver loan
+  splices the result onto the receiver's lender and concatenates its path
+  hints. For a persistent receiver, an explicit temporary borrow is created
+  first, so the receiver remains a persistent edge and the result is a loan
+  supported below it.
 - `borrow`, `copy`, `fix`, `share`, and `swap` are target operations
   whose preconditions are exactly the source-side requirements checked before
-  emission. Their result bindings and symbol annotations are obtained directly
-  from `apply_op`; `swap` leaves the receiver binding in place and replaces
-  only the requested persistent leaf slot.
+  emission. Their result bindings, symbol annotations, and branch annotations
+  are obtained directly from `apply_op`; `swap` leaves the receiver binding in
+  place and replaces only the requested persistent leaf slot.
 - `guess` adds no edge and only annotates the existing binding after the
   symbol was observed. When execution reaches the guarded continuation, the
   observed symbol is immutable, so any later use of the annotation is sound.
@@ -600,7 +612,7 @@ path. Pivot discards hints, and match or call resumption restores only hints
 saved for the same unchanged targets. A swap changes only a persistent leaf
 slot of the receiver target. Any other active loan whose hint crossed that
 slot would overlap the receiver without being its descendant, contradicting
-H4 (or, at a shared slot, H5's leaf-support exclusion), while the receiver's
+H4 (or, at a shared slot, H5's branch-clear exclusion), while the receiver's
 own hint ends at the target rather than crossing an outgoing slot. Thus every
 present hint remains valid with its recorded step symbols. ∎
 
@@ -655,11 +667,15 @@ that every persistent operand is an exact leaf with no descendant loans and
 that distinct persistent slots receive distinct roots. Every loan operand is
 already a loan of its slot's exact mode, and every loan slot borrows directly
 from `ret`; for each such slot, the operand's support was captured in `%Callk`.
-The compiler rebuilds each loan by borrowing `ret` (mutably only for a sole
-mutable slot, otherwise read-only with copies), dereferencing the captured
-support slot, and discarding the temporary borrow; `apply_op` checks each
-borrow, dereference, and splice. Because no frame loan is nested, no path
-replay is needed. The captured `retval` placeholder is a valid persistent leaf.
+The compiler borrows `ret` once, mutably when any slot is mutable and as
+`borrows` otherwise, dereferences every captured support slot through that
+access loan, and discards the access loan once so the frame loans splice onto
+`ret`. `apply_op` checks every borrow, branch-clear dereference, and splice;
+in particular, multiple mutable frame loans are accepted only when their
+support branches are disjoint, and the mutable-operand check ensures each
+mutably dereferenced captured slot is a leaf. Because frame loans are built
+directly from a single intermediate access loan, no path replay is needed.
+The captured `retval` placeholder is a valid persistent leaf.
 The final binding-set checks ensure that the frame mapping names every slot
 exactly once, and `ConstructOp` validates distinctness, lenders, and modes.
 Thus the frame node has symbol `m` and realizes shape `m`. Pivoting into it
@@ -689,13 +705,13 @@ the subset of the old environment represented by those captures. Captured
 path hints and symbol annotations are restored; temporary unbound loan
 operands are discarded, while named caller loans remain in `ρ`. A captured
 hint remains sound across the call: a mutable callee loan can enter the
-captured forest only through a mutable return-supported root, and H4/H5 place
-any overlapping active caller loan below that root, where the mutable-tree
-check rejects it before capture. Read-only return-supported roots permit no
-mutation, and persistent call operands leave the caller forest altogether.
-Hence no slot crossed by a restored hint can be changed by the call. The
-result is the fresh `retval` binding, so it has no symbol annotation but does
-have the declared mode. ∎
+captured forest only through a mutable return-supported root, whose operand has
+no descendant loans and whose rebuilt branch clears every active caller
+borrower by H4 and the branch-specific part of H5. Read-only return-supported
+roots permit no mutation, and persistent call operands leave the caller forest
+altogether. Hence no slot crossed by a restored hint can be changed by the
+call. The result is the fresh `retval` binding, so it has no symbol annotation
+but does have the declared mode. ∎
 
 ### Lemma 5: method bodies and branches preserve correspondence
 
@@ -770,11 +786,15 @@ incomplete and has explicit static restrictions:
   signature must borrow directly from the return continuation; lenders such
   as `self` or another parameter are rejected. This keeps method symbols and
   call setup local, but it forbids parameter-to-parameter loans and means a
-  persistent call operand cannot carry outstanding loans into the frame. A
-  signature with more than one loan slot cannot include `borrows+mutates`, and
-  a mutable loan operand must have no descendant loans. Temporary unbound loan
-  operands are captured for the call and discarded on resumption; named caller
-  loans are restored.
+  persistent call operand cannot carry outstanding loans into the frame.
+  Multiple loan slots may include `borrows+mutates`, provided their rebuilt
+  support branches are disjoint; a mutable loan operand must still have no
+  descendant loans because it is rebuilt by mutably dereferencing a leaf
+  captured slot. Because frame loans are direct children of `ret`, an
+  unsignatured intermediate loan cannot itself be retained across the call to
+  distinguish deeper sibling branches. Temporary unbound loan operands are
+  captured for the call and discarded on resumption; named caller loans are
+  restored.
 - **No static method-implementation checking or match exhaustiveness.** The
   source method name, operand modes, and return prefix determine the method
   symbol, while the receiver's run-time object symbol selects an implementation

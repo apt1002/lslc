@@ -990,3 +990,31 @@
   the receiver-symbol requirement.
 - Validation: `python3 -m py_compile src/lslc/*.py`, `python3 -m pytest -q`
   (95 tests), and `git diff --check` pass.
+
+### Branch-labelled disjoint mutable paths
+
+- Committed the heap-model change as `6e7a400`: every loan edge now records a
+  first-step branch label (`self` or a slot of its lender's target). Retaining
+  intermediate loans preserves deeper branch resolution, and discard composes
+  branch labels when it splices borrowers onto the grandparent lender.
+- Propagated the same representation to continuation `Binding` records,
+  `resolved_branch`, branch-clear and branch-mutably-clear checks, branch-aware
+  dereference and swap rules, and branch-composing discard. Shape-derived
+  bindings start with an unknown branch and remain conservative.
+- Added continuation tests for disjoint mutable sibling branches, a retained
+  intermediate loan resolving a deeper branch, branch-rejecting persistent
+  bindings, and label composition during discard.
+- Relaxed source call setup to rebuild all `ret`-supported frame loans through
+  one temporary access loan (mutable if any frame loan is mutable, otherwise
+  read-only), then discard it once. Multiple mutable frame loans now compile
+  when their rebuilt support branches are disjoint. A mutable operand still
+  cannot have descendant loans because its captured support slot must be a leaf
+  when rebuilt directly under `ret`; frame loans remain direct children of
+  `ret`, so an unsignatured intermediate loan cannot be retained across a call.
+- Propagated branch clearance and the revised call setup through
+  `docs/continuations.md`, `docs/lambda-calculus.md`, and `docs/compiler.md`.
+  Added source tests for two mutable return-supported operands, a mutable plus
+  read-only call, and two swaps through disjoint branches of one retained
+  mutable loan.
+- Validation: `python3 -m py_compile src/lslc/*.py`, `python3 -m pytest -q`
+  (98 tests), and `git diff --check` pass.

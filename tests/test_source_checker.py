@@ -951,22 +951,6 @@ def test_call_and_return_supported_overlap_errors() -> None:
     compile_error(
         BASE
         + """
-        object Box (*x) {
-          fn *m(&*self,
-                &*p) {
-            return Nil()
-          }
-        }
-        let *b = Box(Nil());
-        let *c = Box(Nil());
-        let *r = (&*b).*m(&*c);
-        r
-        """,
-        "multiple return-supported frame loans",
-    )
-    compile_error(
-        BASE
-        + """
         object Box (*x) { }
         object Take (*y) {
           fn *take(&self,
@@ -997,6 +981,62 @@ def test_call_and_return_supported_overlap_errors() -> None:
         r
         """,
         "do not form a disjoint union of whole trees",
+    )
+
+
+def test_multiple_return_supported_loans() -> None:
+    compile_ok(
+        BASE
+        + """
+        object Box (*x) {
+          fn *m(&*self,
+                &*p) {
+            return Nil()
+          }
+        }
+        let *b = Box(Nil());
+        let *c = Box(Nil());
+        let *r = (&*b).*m(&*c);
+        r
+        """
+    )
+    compile_ok(
+        BASE
+        + """
+        object Box (*x) {
+          fn *m(&*self,
+                &p) {
+            return Nil()
+          }
+        }
+        let *b = Box(Nil());
+        let *c = Box(Nil());
+        let *r = (&*b).*m(&c);
+        r
+        """
+    )
+
+
+def test_mutable_loans_in_disjoint_branches() -> None:
+    compile_ok(
+        """
+        object Nil () { }
+        object Node (*left; *right) { }
+        let *root = Node(Node(Nil(), Nil()), Node(Nil(), Nil()));
+        let &*q from root = &*root;
+        let &*l from q = &*q.left;
+        let &*r from q = &*q.right;
+        guess l is Node;
+        guess r is Node;
+        let *old_l = swap l at left with Nil();
+        let *old_r = swap r at left with Nil();
+        drop old_l;
+        drop old_r;
+        drop r;
+        drop l;
+        drop q;
+        root
+        """
     )
 
 
