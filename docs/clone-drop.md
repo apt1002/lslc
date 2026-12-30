@@ -162,17 +162,17 @@ be a leaf `borrows` loan in Fₘ pointing to v, and suppose K(v). Then
 2. a bijection φ : R(v) → R′ onto a set R′ of fresh nodes, with
    φ(v) = v′ and with each φ(u) having the same payload as u;
 3. for each u ∈ R(v), an edge bijection between Fᵤ and the lending forest
-   of φ(u) preserving modes and lender-to-borrower structure, with each target
-   mapped by φ when it lies in R(v) and left unchanged otherwise; in
-   particular, copied `shares` edges retain their original targets and
-   increase their reference counts;
+   of φ(u) preserving modes, lender-to-borrower structure, and branch labels,
+   with each target mapped by φ when it lies in R(v) and left unchanged
+   otherwise; in particular, copied `shares` edges retain their original
+   targets and increase their reference counts;
 4. all pre-existing edges retain their source, target, label, and lender; x
    is the only new edge of Fₘ at completion;
 5. every φ(u) with u ∈ R(v) satisfies K; in particular v′ is cloneable; and
 6. H1–H5 hold after the clone.
 
-The edge and target correspondence preserves H3 support for every duplicated
-loan.
+The edge and target correspondence preserves H3 support, local branch labels,
+and local support paths for every duplicated loan.
 
 If K(v) does not hold, the operation is not available: a machine attempting
 it stops without performing an invalid heap step, H1–H5 remain true, and no
@@ -212,7 +212,11 @@ roots created by the clone are the root x_v for v′ and the roots x_w that
 have not yet been placed in their owning nodes.
 
 To attach copies of the loan edges below a source edge, first create leaf
-placeholders for all its direct borrowers before extending any of them.
+placeholders for all its direct borrowers before extending any of them. A
+copied loan receives the same branch label as its source edge. This is done by
+following the first edge of the source loan's local support path before
+extending further; any temporary intermediate loans are discarded afterwards,
+so the final splice preserves that first branch at the destination lender.
 When the destination lender is still a leaf, create a temporary leaf
 `borrows` anchor with the same target, or a `borrows+shares` anchor when a
 same-target loan needs that mode. A co-borrower with the lender's target is
@@ -259,7 +263,11 @@ We now verify the six conclusions.
 2. The first pass creates one fresh node for each u ∈ R(v), in bijection
    with R(v), and primitive cloning copies the payload of every u. Thus
    φ(v) = v′ and payloads match.
-3. Root-by-root construction preserves every slot's mode and lender link.
+3. Root-by-root construction preserves every slot's mode, lender link, and
+   branch label. Each copied loan follows its source local support path from
+   the target of its lender, so the first branch beyond the copied lender is
+   the source branch; discarding temporary anchors splices that branch onto
+   the final lender.
    A source `mutates` edge is copied as a new `mutates` edge to φ(w); a
    source `shares` edge is duplicated as a `shares` edge to the unchanged
    target w; and a loan is duplicated with its label and lending relation.
@@ -292,15 +300,16 @@ We now verify the six conclusions.
      unique incoming persistent edge. Duplicated `shares` edges target nodes
      that already had an incoming `shares` edge and therefore no incoming
      `mutates` edge by H2. No existing `mutates` edge changes target.
-   - **H3.** Lender links in each copied lending forest match the source. For a
-     copied loan, take its source supporting path. Its portion in R(v) maps
-     by φ and its portion outside R(v) is unchanged, by convexity and the
-     construction. The copied path starts at the corresponding copied root
-     and retains the required final edge: `borrows` accepts the persistent
-     path as copied, and `borrows+shares` retains the `shares`-ended final
-     edge. This also preserves H3's strong support clause for indirect
-     lenders, since every indirect-lending relation and corresponding target
-     path is preserved.
+   - **H3.** Lender links and branch labels in each copied lending forest
+     match the source. For a copied loan, take its source supporting path. Its
+     portion in R(v) maps by φ and its portion outside R(v) is unchanged, by
+     convexity and the construction. The copied path starts at the
+     corresponding copied root, has the same first branch after the copied
+     lender's target, and retains the required final edge: `borrows` accepts
+     the persistent path as copied, and `borrows+shares` retains the
+     `shares`-ended final edge. This also preserves H3's strong support clause
+     for indirect lenders, since every indirect-lending relation and
+     corresponding target path is preserved.
    - **H4.** The condition on indirect lenders in H4 is unchanged because
      labels and lender links are copied. For two relevant pointers in the same
      copied lending forest, a `mutates`-path between their targets maps under
@@ -311,9 +320,10 @@ We now verify the six conclusions.
      source.
    - **H5.** A new loan occurs only in a copied lending forest. Its supporting
      path is the copied counterpart of the source loan's support path,
-     constructed above. No mutator can have a leaf `borrows+mutates` edge to
-     a fresh node: no such edge existed before the clone and the construction
-     creates none. Thus a leaf persistent edge f of a mutably borrowed node
+     constructed above. No mutator can have a branch-clear
+     `borrows+mutates` access to a fresh node: no such edge existed before the
+     clone and the construction creates none. Thus a leaf persistent edge f of
+     a mutably borrowed node
      lies in an unchanged lending forest. The portion of a new loan's support
      path outside R(v) is unchanged from the source path; any persistent edge
      f in it would already have occurred in that source path, contradicting

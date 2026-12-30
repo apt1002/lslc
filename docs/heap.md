@@ -36,12 +36,13 @@ reference count to be incremented and the reference upgraded to a persistent
   `borrows+shares`}, written label(e). An edge is **persistent** iff its label
   is `mutates` or `shares`; otherwise it is a **loan**.
 - for every node u ∈ V and every loan e ∈ Eᵤ, there is a lender edge
-  lender(e) ∈ Eᵤ; persistent edges have no lender edge. If lender(e) = p,
-  then p is the **lender** of e and e is a **borrower** of p. These terms
-  name roles of edges relative to one another, not nodes or mutators; an
-  edge can be both a borrower and a lender. The lending relation is acyclic;
-  therefore it organises Eᵤ into a lending forest Fᵤ at u. The roots of Fᵤ
-  are exactly the persistent edges.
+  lender(e) ∈ Eᵤ and a **branch label** branch(e) ∈ slots(tgt(lender(e)))
+  ∪ {`self`}; persistent edges have neither a lender nor a branch label. If
+  lender(e) = p, then p is the **lender** of e and e is a **borrower** of p.
+  These terms name roles of edges relative to one another, not nodes or
+  mutators; an edge can be both a borrower and a lender. The lending relation
+  is acyclic; therefore it organises Eᵤ into a lending forest Fᵤ at u. The
+  roots of Fᵤ are exactly the persistent edges.
 
 Note that the edges are not merely a subset of V × V; distinct edges may
 have the same source and target, and can have different labels and lenders.
@@ -51,6 +52,15 @@ lender links; **indirect borrowers** are defined by reversing this relation.
 Thus a lender is an indirect lender of its borrower. An edge is a **leaf** of
 Fᵤ if it has no borrowers. The **tree rooted at** a persistent edge r of Fᵤ
 consists of r and all indirect borrowers of r in Fᵤ.
+
+The branch label records the first persistent step from the lender's target
+towards the borrower's target. It is `self` when those targets are the same.
+When they differ, it names a slot of the lender's target whose persistent
+subtree contains the borrower's target. Longer paths are resolved by retaining
+intermediate loan edges: each such edge records one branching decision, and
+discarding an intermediate loan splices its children onto the next ancestor
+with the branch required at that ancestor. This makes branch information local
+without fixing a whole persistent path in the edge label.
 
 A **path** is a sequence of edges such that the target of each edge is the
 source of the next edge.
@@ -127,17 +137,24 @@ is still uniquely owned. In particular, no `borrows+shares` loan can be made
 to that target: by H3 below its supporting path would be `shares`-ended,
 requiring an incoming `shares` edge.
 
-### H3: Lending forest and local loan support
+### H3: Lending forest, branches, and local loan support
 
-For every node u and every pair of pointers e, f ∈ Eᵤ with f an
-indirect lender of e, there is a persistent path from tgt(f) to tgt(e).
-This is the strong support condition supplied by the lending forest.
+For every loan edge e, write p = lender(e). There is a persistent **local
+support path** Rₑ from tgt(p) to tgt(e) with these properties:
 
-In addition, for every loan edge e from a node u to a node v, let r be
-the root of the tree of Fᵤ containing e. Then r is a persistent pointer,
-and there is a supporting persistent path from u to v that starts with r
-and continues with a persistent path from tgt(r) to v. The mode of this
-path constrains the label of e:
+- if branch(e) = `self`, then tgt(e) = tgt(p) and Rₑ is empty;
+- otherwise Rₑ starts with the edge in slot branch(e) of tgt(p).
+
+Concatenating these local paths along a lender chain gives, for every pair of
+pointers e, f ∈ Eᵤ with f an indirect lender of e, a persistent path from
+tgt(f) to tgt(e). When f is the immediate lender of e this path is Rₑ. This is
+the strong support condition supplied by the lending forest.
+
+For every loan edge e from a node u to a node v, let r be the root of the tree
+of Fᵤ containing e. Then r is a persistent pointer, and there is a supporting
+persistent path from u to v that starts with r, follows the local paths along
+the lender chain from r to e, and ends at v. The mode of this full path
+constrains the label of e:
 
 - if e is `borrows`, the supporting path is any persistent path;
 - if e is `borrows+mutates`, the supporting path is a `mutates`-path; and
@@ -151,6 +168,23 @@ contains only `mutates` edges and no loan edges, so a mutable loan can only be
 taken from a node with a `mutates`-path to the target. Likewise, a supporting
 path with an earlier `shares` edge is insufficient for a `borrows+shares` loan
 if its final edge is `mutates`.
+
+For a loan p pointing to x and a slot s ∈ slots(x), a borrower e of p **lies
+in branch s of p** when the first non-`self` branch label on the lender chain
+from p to e is s. It **occupies the whole target of p** when every branch
+label on that chain is `self`; equivalently, tgt(e) = tgt(p). Then:
+
+- p is **s-clear** if no borrower of p lies in branch s or occupies the whole
+  target of p;
+- p is **s-mutably-clear** if no `borrows+mutates` borrower of p lies in
+  branch s or occupies the whole target of p.
+
+A whole-node **leaf** is therefore stricter than being clear of every branch:
+an `s`-clear pointer may have borrowers in disjoint branches of its target,
+but not a borrower to the whole target or any borrower descending through s.
+The branch-clearing notions are only used by operations that act on slot s;
+operations that read, write, free, pivot across, or replace the whole target
+still require an ordinary leaf.
 
 ### H4: Overlapping loans and mutable access
 
@@ -187,10 +221,12 @@ with mutating the source.
 
 ### H5: Leaf-support exclusion
 
-Suppose a mutator m has a leaf `borrows+mutates` pointer to a node u. When
-u = m, read this as the implicit `borrows+mutates` pointer from m to itself.
-If f is a leaf persistent edge of Fᵤ, then every loan edge in the heap graph
-has a supporting persistent path that does not contain f.
+Suppose a mutator m has a `borrows+mutates` pointer p to a node u that is
+s-clear, where s is the slot of a persistent edge f ∈ Eᵤ. When u = m, read p
+as the implicit `borrows+mutates` pointer from m to itself; in that case
+require that no loan supported through slot s is present in Fₘ. If f is a leaf
+persistent edge of Fᵤ in slot s, then every loan edge in the heap graph has a
+supporting persistent path that does not contain f.
 
 ## Mutator model
 
@@ -213,40 +249,48 @@ every lending-forest operation below modifies exactly one Fᵤ at a time.
 
 ## Lending forests and lending-forest operations
 
-**Leaf rule.** A step that uses a pointer requires it to be a leaf. This
-includes reading, writing, borrowing, dereferencing, reborrowing, copying,
-demoting, fixing, sharing, cloning, taking, pivoting, and freeing. There are
-three exceptions. Discarding a loan may be applied to a non-leaf edge. A
-whole-tree `take` or `give` uses only its authorising leaf pointer p, while the
-moved tree may contain non-leaf edges. Finally, a dereference producing a
-read-only loan may use non-leaf pointers that have no `borrows+mutates`
-borrower, as specified below.
+**Leaf rule.** A step that uses a pointer requires it to be a leaf when the
+step acts on the whole target. This includes reading, writing, borrowing,
+reborrowing, copying, demoting, fixing, sharing, cloning, pivoting, and
+freeing. There are three exceptions. Discarding a loan may be applied to a
+non-leaf edge. Whole-tree `take` and `give` use an authorising pointer that
+must be clear on the branch being moved or filled, while the moved tree may
+contain non-leaf edges. Finally, dereference and swap use the branch-specific
+conditions specified below.
 
 **Splicing a loan.** To discard a loan e ∈ Eᵤ:
 
 - if e is a leaf, remove it from Fᵤ;
 - if e is not a leaf, let p = lender(e) and replace
-  every borrower c of e in Fᵤ by a borrower of p. Then remove e.
+  every borrower c of e in Fᵤ by a borrower of p; set branch(c) to branch(e)
+  when branch(e) ≠ `self`, and leave branch(c) unchanged when
+  branch(e) = `self`. Then remove e.
 
 The lender p is defined because e is a loan. This splices the borrowers of e
 onto its lender. It does not change the indirect-lending relation between any
-two edges that remain in Fᵤ. It is therefore the standard operation for
-discarding any loan (`borrows`, `borrows+mutates`, or `borrows+shares`), and
-it is why a non-leaf loan can be discarded without orphaning its indirect
-borrowers.
+two edges that remain in Fᵤ. The branch update keeps the first branch beyond
+tgt(p): when e already selects a non-empty branch, that branch precedes
+whatever c selected below tgt(e); when branch(e) is `self`, tgt(e)=tgt(p), so
+c's branch is already expressed at the new lender's target. It is therefore
+the standard operation for discarding any loan (`borrows`, `borrows+mutates`,
+or `borrows+shares`), and it is why a non-leaf loan can be discarded without
+orphaning its indirect borrowers. Deeper branch information is intentionally
+lost unless the intermediate loan is retained.
 
 **Attaching a loan.** To insert a new loan e into Fᵤ, choose a lender
 p ∈ Eᵤ and add a fresh leaf edge as a borrower of p. The lender p must be a
-leaf if the operation is using p as a pointer, except for the read-only
-dereference below. If the operation is a copy, the new edge is inserted as a
-co-borrower of the copied leaf. The new loan must have a supporting
-persistent path of the kind required by H3 for its label.
+leaf if the operation acts on the whole target of p. Branch-directed
+operations use the branch-specific conditions below. If the operation is a
+copy, the new edge is inserted as a co-borrower of the copied leaf and
+inherits its branch label. The new loan must have branch label and local
+support path of the kinds required by H3.
 
 Support for indirect lenders is preserved by concatenation. If a new loan e is
 attached under p and there is a persistent path from tgt(p) to tgt(e),
 then for every indirect lender f of p the path from tgt(f) to tgt(p) followed
 by the path from tgt(p) to tgt(e) is a persistent path from tgt(f) to
-tgt(e). This is the local mechanism behind H3.
+tgt(e). Its first branch below f is the branch to p, and its first branch
+below p is branch(e). This is the local mechanism behind H3.
 
 ## Local operations
 
@@ -270,8 +314,9 @@ edges, Fᵥ is empty.
 **Loan from a persistent root.** Let p be a leaf root of Fₘ, pointing
 to v, and let L be a loan mode. If p is `mutates`, then L is
 `borrows` or `borrows+mutates`; if p is `shares`, then L is `borrows`
-or `borrows+shares`. Attach a fresh leaf edge e : m → v with mode L
-as a borrower of p. The root p is now not a leaf and is suspended.
+or `borrows+shares`. Attach a fresh leaf edge e : m → v with mode L,
+branch `self`, and empty local support path, as a borrower of p. The root
+p is now not a leaf and is suspended.
 
 **Dereference.** Let p be a loan in Fₘ pointing to u, and let f ∈ Eᵤ be a
 pointer from u to v. A pointer is **mutably clear** if it has no
@@ -279,11 +324,15 @@ pointer from u to v. A pointer is **mutably clear** if it has no
 indirect lenders, a pointer has a `borrows+mutates` indirect borrower if and
 only if it has such a borrower.
 
+For the chosen slot f, let s be the first slot of the persistent path R from
+u to v used by the dereference: s is the slot of f itself when f is
+persistent, and the slot of f's persistent support root when f is a loan.
+
 Choose a loan mode L for the new edge as follows:
 
-- if L is `borrows` or `borrows+shares`, p and f must both be mutably clear;
-  neither is required to be a leaf;
-- if L is `borrows+mutates`, p must be a leaf loan and f must be a leaf
+- if L is `borrows` or `borrows+shares`, p must be s-mutably-clear and f must
+  be mutably clear; neither is required to be a leaf;
+- if L is `borrows+mutates`, p must be an s-clear loan and f must be a leaf
   pointer;
 - `borrows` is permitted subject to the first condition;
 - if f is `shares` or `borrows+shares`, L may also be `borrows+shares`,
@@ -294,33 +343,38 @@ Choose a loan mode L for the new edge as follows:
 
 The mutable-clear condition on f is required even for a read-only result: an
 outstanding `borrows+mutates` borrower of f may mutate a place overlapping its
-target, so creating a read loan there at the same time would be unsafe.
+target, so creating a read loan there at the same time would be unsafe. The
+branch condition on p only excludes borrowers in the selected branch or loans
+to the whole target of p; borrowers in other branches of u are disjoint and do
+not suspend the operation. An s-clear mutable source may therefore be used
+again on a different branch, which is the purpose of the branch labels.
 
-Add a fresh leaf edge e : m → v with mode L as a borrower of p. Let R be the
-persistent path from u to v given by f itself if f is persistent, or by f's
-supporting path if f is a loan. The supporting path for e is p's supporting
-path followed by R.
+Add a fresh leaf edge e : m → v with mode L, branch s, and local support path
+R, as a borrower of p. The supporting path for e is p's supporting path
+followed by R.
 
 The `borrows+shares` choice makes the supporting path `shares`-ended. The
 `borrows+mutates` choice makes it a `mutates`-path, because p's support and
 R are both `mutates`-paths.
 
 **Reborrowing.** Reborrowing is a special case of borrowing: if p is a
-leaf loan in Fₘ, attach a fresh leaf loan e with the same target as p as
-a borrower of p. The mode L must be permitted by p's mode: a
+leaf loan in Fₘ, attach a fresh leaf loan e with the same target as p,
+branch `self`, and empty local support path as a borrower of p. The mode L
+must be permitted by p's mode: a
 `borrows` may be reborrowed as `borrows`; a `borrows+mutates` may be reborrowed
 as `borrows` or `borrows+mutates`; and a `borrows+shares` may be reborrowed as
 `borrows` or `borrows+shares`.
 
 **Copying a loan.** Let p be a leaf loan of mode `borrows` or
 `borrows+shares`, and let q = lender(p). Add a fresh leaf
-e as another borrower of q with the same target and mode as p. The
+e as another borrower of q with the same target, mode, and branch label as
+p. Its local support path is the same path chosen for p. The
 source p remains a leaf, and both copies remain leaves. This operation is
 available only for the two modes that are not affine.
 
 **Demotion.** Let p be a leaf loan of mode `borrows+mutates` or
 `borrows+shares`. Change its label to `borrows` in place. Its position in the
-lending forest is unchanged.
+lending forest and its branch label are unchanged.
 
 ### Access, primitive cloning, and sharing
 
@@ -356,35 +410,37 @@ pointer.
 
 **Discarding a loan.** Let p be any loan edge. If p is a leaf, remove it.
 If p is not a leaf, splice it onto its lender as described above and remove
-it. The reference count is unaffected. Discarding a loan and read-only
-dereference of a mutably-clear pointer are the two operations that may use a
-non-leaf loan.
+it. The reference count is unaffected. Discarding a loan, branch-directed
+dereference, and whole-tree `take` and `give` are the operations that may use
+a non-leaf pointer under the branch-specific conditions.
 
 **Discarding a `shares` pointer.** Let p be a leaf `shares` root of Fᵤ
 pointing to v. If rc(v) > 1, remove p and decrease rc(v) by one. If
 rc(v) = 1, change the label of p to `mutates`; the reference count is
 unchanged.
 
-**Taking a tree.** Let p be a leaf `borrows+mutates` loan in Fₘ pointing to
-u. Choose a persistent root r of Fᵤ and let S be the whole tree rooted at r:
-r together with all indirect borrowers of r in Fᵤ. The mutator takes S from
-u:
+**Taking a tree.** Let p be an `s`-clear `borrows+mutates` loan in Fₘ
+pointing to u, where s is the slot of a persistent root r of Fᵤ. Let S be the
+whole tree rooted at r: r together with all indirect borrowers of r in Fᵤ.
+The mutator takes S from u:
 
 - remove every edge of S from Fᵤ;
 - add to Fₘ a fresh tree S′ with source m, the same root target tgt(r), the
   same labels, and the same internal lending relations as S;
 - the root r′ of S′ is a new persistent root of Fₘ, and every other edge
   of S′ is a loan with the corresponding lender in S′;
-- p is unchanged and remains a leaf of Fₘ.
+- p is unchanged; its borrowers in other branches remain, and it remains
+  s-clear.
 
 The analogue of the condition p ∉ S for `give` is automatic: p ∈ Eₘ while
 S ⊆ Eᵤ. The new root r′ has the same label and target as r, so reference
 counts are unchanged. Each moved loan edge has the same supporting persistent
 path as before, with r′ substituted for r at the start.
 
-**Giving a tree.** Let p be a leaf `borrows+mutates` loan in Fₘ pointing to
-u. Choose a persistent root r of Fₘ and let S be the whole tree rooted at r:
-r together with all indirect borrowers of r in Fₘ. Require p ∉ S. The
+**Giving a tree.** Let p be an `s`-clear `borrows+mutates` loan in Fₘ
+pointing to u, where s is a vacant slot of u into which the tree will be
+placed. Choose a persistent root r of Fₘ and let S be the whole tree rooted at
+r: r together with all indirect borrowers of r in Fₘ. Require p ∉ S. The
 mutator gives S to u:
 
 - remove every edge of S from Fₘ;
@@ -392,12 +448,13 @@ mutator gives S to u:
   same labels, and the same internal lending relations as S;
 - the root r′ of S′ is a new persistent root of Fᵤ, and every other edge
   of S′ is a loan with the corresponding lender in S′;
-- p is unchanged and remains a leaf of Fₘ.
+- p is unchanged; its borrowers in other branches remain, and it remains
+  s-clear.
 
-The new root edge may be placed in any chosen slot of u that is currently
-vacant. This allows a composite operation to remove a slot tree and give a
-replacement into the same slot without observing the intermediate missing
-slot.
+The new root edge is placed in the chosen vacant slot s of u. This allows a
+composite operation to remove a slot tree and give a replacement into the same
+slot without observing the intermediate missing slot, while retaining loans
+to disjoint branches of u.
 
 Since S is a whole tree, p ∉ S ensures that the tree containing p is not
 moved. It also prevents a cycle: no target of S can reach u, as shown in the
@@ -603,25 +660,32 @@ loan. None changes a lender link.
 
 The four loan insertions add a fresh leaf. A root loan adds it below a leaf
 root p with the same target, so the required support path tgt(p) → tgt(e) is
-empty. A dereference adds it below a loan p, which may be non-leaf
-under the read-only rule, and the required persistent path from tgt(p) to
-tgt(e) is the path R from u to v used by the operation. A reborrow adds it
-below p with the same target, so the required path is empty. A copy adds it as
-a co-borrower of p below q; q and every indirect lender of q already had a
-persistent path to tgt(p) = tgt(e). In each case every indirect lender of the
-insertion point composes its existing persistent path with the new one, so
-H3's support condition holds for the new loan. Adding a leaf changes no
-existing indirect-lending relation.
+empty and its branch is `self`. A dereference adds it below a loan p, which
+may be non-leaf under the branch-specific source rule, and gives it the path R
+from u to v and its first slot s as branch. A reborrow adds it below p with
+the same target, so its local path is empty and its branch is `self`. A copy
+adds it as a co-borrower of p below q, with p's local path and branch; q and
+every indirect lender of q already had a persistent path to
+tgt(p) = tgt(e). In each case every indirect lender of the insertion point
+composes its existing persistent path with the new one, so H3's support
+condition holds for the new loan. Adding a leaf changes no existing
+indirect-lending relation.
 
-Discarding a loan removes a leaf or splices its borrowers onto its lender;
-splicing preserves the indirect-lending relation between every pair of
-remaining edges. Sharing detaches a leaf from its lender and makes it a root,
-again leaving all indirect-lending relations among remaining edges unchanged.
-Whole-tree `take` and `give` preserve every internal lender link and leave all
+Discarding a leaf loan removes it. Discarding a non-leaf loan e with lender p
+replaces each borrower c of e by a borrower of p. The new local path for c is
+Rₑ followed by c's old local path. The new branch is therefore branch(e) when
+Rₑ is non-empty, and c's old branch when Rₑ is empty. Both cases are exactly
+the splice rule, and the concatenated path proves the required local-support
+condition. Splicing preserves the indirect-lending relation between every pair
+of remaining edges. Sharing detaches a leaf from its lender and makes it a
+root, again leaving all indirect-lending relations among remaining edges
+unchanged. Whole-tree `take` and `give` preserve every internal lender link,
+every internal local path, and every internal branch label, and leave all
 indirect-lending relations among edges outside the moved tree unchanged.
 `pivot` removes a leaf root from Fₘ and adds a leaf root to Fᵤ, so it also
-changes no indirect-lending relation among remaining edges. Thus the first
-clause of H3 is preserved by all groups.
+changes no indirect-lending relation among remaining edges. Thus the support,
+branch, and indirect-lender clauses of H3 are preserved by all structural
+groups.
 
 **Loan support paths.** A supporting path for an existing loan must continue
 to exist and keep the mode required by its label.
@@ -631,24 +695,27 @@ that root edge and the empty continuation: a `mutates` root supports
 `borrows+mutates`, and a `shares` root supports `borrows+shares`; a plain
 `borrows` loan accepts either persistent root. At dereference, the new support
 path is p's support path followed by R, where R is f itself for a persistent f
-or f's supporting path for a loan f. An f labelled `shares` or `borrows+shares`
-gives a `shares`-ended R, while an f labelled `mutates` or `borrows+mutates`
-together with a `borrows+mutates` p gives a `mutates`-path. A reborrow or copy
-reuses the support path of the loan it is derived from; the permitted modes
-ensure that the path has the required form for the new label.
+or f's supporting path for a loan f. Its branch is the first slot of R. An f
+labelled `shares` or `borrows+shares` gives a `shares`-ended R, while an f
+labelled `mutates` or `borrows+mutates` together with a `borrows+mutates` p
+gives a `mutates`-path. A reborrow or copy reuses the support path of the loan
+it is derived from; the permitted modes ensure that the path has the required
+form for the new label.
 
 Reading and writing change no support path, and allocation and cloning add no
 loan. H5 applied at the mutator itself gives every loan a supporting path
 avoiding a leaf `mutates` root removed by `free`. Demotion weakens a loan
 label to `borrows`, which accepts any persistent support path. Fix is applied
-to a leaf `mutates` root p of Fᵤ; the mutator has a leaf `borrows+mutates`
-pointer to u (or is u itself), so H5 gives every loan a supporting path
-avoiding p. Changing p to `shares` therefore invalidates no existing loan
-support. Sharing turns a leaf loan p into a persistent `shares` root; p was
-not persistent, so it could not occur in any persistent supporting path, and
-its own H3 obligation disappears. Discarding a loan similarly removes a
-non-persistent edge and cannot destroy a persistent supporting path; the
-remaining loans keep their supports.
+to a leaf `mutates` root p of Fᵤ in slot s; the mutator has an s-clear
+`borrows+mutates` pointer to u (or is u itself), so H5 gives every loan a
+supporting path avoiding p. Changing p to `shares` therefore invalidates no
+existing loan support. Sharing turns a leaf loan p into a persistent `shares`
+root; p was not persistent, so it could not occur in any persistent supporting
+path, and its own H3 obligation disappears. Discarding a loan similarly
+removes a non-persistent edge and cannot destroy a persistent supporting path;
+the remaining loans keep their supports. For a spliced child, its new branch
+and local path are the concatenation specified above, so its full supporting
+path is unchanged.
 
 Discarding a `shares` root p is safe by H5 in the same way. If rc(v) > 1, p is
 removed; if rc(v) = 1, p is relabelled `mutates`. H5 gives every loan a
@@ -662,9 +729,14 @@ with r′ substituted for r at its start, so the mode of its supporting path is
 unchanged. Support paths between internal indirect lenders are unchanged
 because all targets and internal lender links are unchanged. A supporting
 path outside the moved tree cannot use its persistent root r: such a path
-would have to enter the source of r along the unique persistent ownership
-chain, and the leaf authorising the move excludes the necessary loan access.
-Supporting paths of loans outside the moved tree therefore remain valid.
+would have to enter u along the unique persistent ownership chain and then
+descend through r's slot s. Any loan source that can reach u is already in
+Fₘ; H4 comparability with the authorising `borrows+mutates` pointer p would
+place it below p in branch s, contradicting that p is s-clear. Supporting
+paths of loans outside the moved tree therefore remain valid. For `take`,
+the moved tree lies below p's target in branch s, so its removal preserves
+p's clearing of every remaining branch. For `give`, r′ is placed in the
+vacant slot s, which p already clears, and no moved branch label changes.
 
 For `pivot`, no existing loan's supporting path uses e. A loan in the tree
 rooted at e would be an indirect borrower of e, contradicting that e is a leaf;
@@ -702,8 +774,9 @@ Discarding a leaf `shares` root with rc(v) > 1 removes a non-`mutates` edge
 and creates no new overlap. When rc(v) = 1, discarding it relabels the root p
 from `shares` to `mutates`. This is the only relabelling step that can create
 new `mutates`-paths. Let u be the source of p and v = tgt(p). If u ≠ m, the
-mutator m has a leaf `borrows+mutates` pointer to u; when u = m use the
-implicit pointer. H5 gives every loan a supporting path avoiding p. Any node
+mutator m has an s-clear `borrows+mutates` pointer to u, where s is p's slot;
+when u = m use the implicit pointer. H5 gives every loan a supporting path
+avoiding p. Any node
 newly reachable from u by a `mutates`-path because of p lies in the subtree
 below v. Since rc(v) = 1 before the step, p is the sole incoming persistent
 edge of v, and by H2 each later edge of that `mutates`-path is the unique
@@ -719,9 +792,8 @@ preserved.
 
 **Loan insertions.** Loan edges are not `mutates` edges, so these operations
 create no new `mutates`-path between pre-existing targets. Root loans and
-reborrows insert a fresh leaf below a leaf lender p, copies insert a
-co-borrower of a leaf p, and mutable dereferences insert below leaf pointers p
-and f. In these cases any existing overlapping pointer with a label in
+reborrows insert a fresh leaf below a leaf lender p, and copies insert a
+co-borrower of a leaf p. Any existing overlapping pointer with a label in
 {`mutates`, `borrows`, `borrows+mutates`} and at least one mutable pointer was
 already an indirect lender of p by H4, and because p is a leaf it is also an
 indirect lender of the new edge. The mutable/shared partition together with H3
@@ -731,22 +803,36 @@ The mode restrictions also ensure that every indirect lender of a new
 `borrows+mutates` edge has mode `mutates` or `borrows+mutates`, preserving
 H4's first condition.
 
-It remains to check read-only dereference, where p may be non-leaf and both p
-and f are mutably clear. A new `borrows+shares` edge lies outside H4. Suppose a
-new `borrows` edge e is incomparable with an existing pointer g whose label is
-`mutates` or `borrows+mutates` and whose target overlaps v. The pointer g
-cannot be an indirect borrower of p: a persistent `mutates` edge has no
-lender, while a `borrows+mutates` indirect borrower would make p not mutably
-clear. If g is not an indirect lender of p either, consider R, the persistent
-path from u to v supplied by f. If either R or p's persistent support path to
-u contains a `shares` edge, then the concatenated support path to v does, so v
-is in the shared set and cannot overlap the mutable target of g. Otherwise
-both paths are `mutates`-paths. The paths to u, v, and the mutable target of g
-lie on the unique incoming `mutates` chain supplied by H2, so those targets
-are comparable; the target of g overlaps u. H4 applied to g and p before the
-step therefore makes g and p comparable. Since g is neither an indirect
-borrower of p nor incomparable with it, g is an indirect lender of p, and
-hence of e. Thus H4 is preserved.
+For a mutable dereference, p is only s-clear, not necessarily a leaf, and the
+new edge e has branch s below p. Since p is `borrows+mutates`, H4's first
+condition and H3 make its supporting path a `mutates`-path, so p's target u
+and all targets below p are mutable. By H2, distinct mutates branches from u
+cannot overlap. Any existing pointer g ∈ Eₘ that overlaps e therefore either
+targets u or lies in the same branch s below p. An indirect borrower of p in
+branch s or to the whole target of p contradicts s-clearness. Otherwise H4
+applied to g and p makes one an indirect lender of the other; g cannot be a
+strict borrower in another branch because those targets are disjoint, so g is
+an indirect lender of p and hence of e. Thus the new mutable edge is
+comparable with every overlapping existing pointer, and the mode condition on
+its indirect lenders is unchanged from p's mutable ancestry.
+
+It remains to check read-only dereference, where p need only be s-mutably-clear
+and f mutably clear. A new `borrows+shares` edge lies outside H4. Suppose a
+new `borrows` edge e with branch s is incomparable with an existing pointer g
+whose label is `mutates` or `borrows+mutates` and whose target overlaps v. If
+g is an indirect borrower of p, it cannot occupy branch s or the whole target
+of p because p is s-mutably-clear, and a borrower in another branch has a
+disjoint mutable target by H2. Thus g is not such a borrower. If g is not an
+indirect lender of p either, consider R, the persistent path from u to v
+supplied by f. If either R or p's persistent support path to u contains a
+`shares` edge, then the concatenated support path to v does, so v is in the
+shared set and cannot overlap the mutable target of g. Otherwise both paths
+are `mutates`-paths. The paths to u, v, and the mutable target of g lie on the
+unique incoming `mutates` chain supplied by H2, so those targets are
+comparable; the target of g overlaps u. H4 applied to g and p before the step
+therefore makes g and p comparable. Since g is neither an indirect borrower
+of p nor incomparable with it, g is an indirect lender of p, and hence of e.
+Thus H4 is preserved.
 
 **Whole-tree moves.** `take` and `give` preserve all indirect-lending
 relations inside the moved tree. Every moved edge joins a fresh tree in the
@@ -755,7 +841,8 @@ edge there. A violation could therefore arise only from an overlap between a
 moved target w and a pre-existing target x in the destination lending forest.
 
 For `give`, p ∉ S means that p's tree and S have distinct persistent roots in
-Fₘ. If the moved root r is `mutates`, then before the move v = tgt(r) and u
+Fₘ. The new root r′ is placed in the slot s that p clears. If the moved root
+r is `mutates`, then before the move v = tgt(r) and u
 lie in distinct `mutates` branches from m, by H2. A mutable target of S lies
 in v's branch, while a mutable target of a pre-existing loan in Fᵤ lies in u's
 branch: H3 gives a persistent path from u to that target, and if it contained
@@ -769,15 +856,17 @@ plain `borrows` are exempt, and `borrows+shares` is outside H4.
 For `take`, the moved edges acquire source m. Since m has no incoming edges,
 no `mutates`-path between non-mutator nodes can use them, so any post-take
 overlap between a moved target w and a pre-existing Fₘ target x already
-existed before the move using only edges that remain. If r is `mutates` and w
-is mutable, H3 gives a `mutates`-path from u to w. Overlap with x before the
-move, together with H4 applied to p and the pre-existing pointer to x, forces
-a `mutates`-path from x to u. Any pre-take `mutates`-path from x to w had
-to pass through r, which is removed from u by the take; and a path from w to x
-would have combined with the path through u to form a cycle with r,
-contradicting H1. If r is `shares`, every moved target is shared and the same
-mutable/shared partition argument applies. Hence no forbidden incomparable
-pair is created, and an explicit conflict check is unnecessary.
+existed before the move using only edges that remain. The moved tree is in
+branch s of p, which p clears, so no pre-existing borrower of p lies in that
+branch. If r is `mutates` and w is mutable, H3 gives a `mutates`-path from u
+to w. Overlap with x before the move, together with H4 applied to p and the
+pre-existing pointer to x, forces a `mutates`-path from x to u. Any pre-take
+`mutates`-path from x to w had to pass through r, which is removed from u by
+the take; and a path from w to x would have combined with the path through u
+to form a cycle with r, contradicting H1. If r is `shares`, every moved target
+is shared and the same mutable/shared partition argument applies. Hence no
+forbidden incomparable pair is created, and an explicit conflict check is
+unnecessary.
 
 **Mutator transfer.** For `pivot`, the leaf root e : m → u is removed from
 Fₘ and the leaf root e′ : u → m is added to Fᵤ. All comparability among
@@ -796,9 +885,12 @@ creates no forbidden incomparable pair.
 ### Preservation of H5
 
 The initial empty heap satisfies H5 vacuously. Assume H1–H5 hold before a
-step, and suppose the step produces a state in which some mutator m has a leaf
-`borrows+mutates` pointer p to u, f is a leaf persistent edge of Fᵤ, and some
-loan e has no supporting persistent path avoiding f.
+step, and suppose the step produces a state in which some mutator m has an
+s-clear `borrows+mutates` pointer p to u, f is a leaf persistent edge of Fᵤ in
+slot s, and some loan e has no supporting persistent path avoiding f. When
+u = m, f is a root of Fₘ; a loan in Fₘ supported through f would be its
+borrower, contradicting that f is a leaf, and no other forest can support a
+path into the mutator m. Thus it is enough to treat u ≠ m.
 
 If the counterexample already existed before the step, consider how an
 avoiding support supplied by H5 could have been lost. Reading, writing,
@@ -818,41 +910,47 @@ a loan before; and a fresh persistent root created by allocation, cloning,
 It remains to consider a newly inserted loan or a newly created supporting
 path. Such a path containing f cannot start with f: a path beginning with f
 would support a loan in the tree rooted at f, making f non-leaf. It must
-therefore reach u along an incoming persistent edge and then traverse f. The
-leaf `borrows+mutates` pointer q to u has a `mutates`-path support, so u has
-an incoming `mutates` edge, and H2 makes that edge the unique incoming
-persistent edge of u. An insertion that creates such a support path must use a
-pointer through which u is accessed.
+therefore reach u along an incoming persistent edge and then traverse slot s.
+The s-clear `borrows+mutates` pointer p to u has a `mutates`-path support, so
+u has an incoming `mutates` edge, and H2 makes that edge the unique incoming
+persistent edge of u. Any insertion that creates a new support path through s
+must use an access pointer to the branch s of u.
 
 For a root loan, reborrow, copy, or mutable dereference, the authorising
-pointer is a leaf. H4 comparability and leafness exclude a distinct leaf
-`borrows+mutates` pointer q to the same target; copying a `borrows+mutates`
-pointer is not permitted in any case. If the authorising pointer is q itself,
-attaching the new edge makes it non-leaf, discharging the H5 premise. A
-reborrow or copy can otherwise reuse the avoiding support supplied by H5.
+pointer q is a leaf (for the whole-node forms) or is clear on branch s (for
+mutable dereference). H4 comparability and whole-node leafness exclude a
+distinct leaf `borrows+mutates` pointer p to the same target; copying a
+`borrows+mutates` pointer is not permitted. If the authorising pointer is p
+itself, attaching the new edge in branch s destroys the s-clearing premise;
+if it is a distinct pointer, its branch is disjoint from s by H2, so the new
+support does not use f. A reborrow or copy can otherwise reuse the avoiding
+support supplied by H5.
 
-A read-only dereference may use a non-leaf pointer p. If m had a distinct
-leaf `borrows+mutates` pointer q to u, then p is either plain `borrows` or
-`borrows+mutates`: a `borrows+shares` support would put u in the shared set
-and exclude q by the mutable/shared partition. Since p and q have the same
-target and q is mutable, H4 makes them comparable. As q is a leaf, p must be
-an indirect lender of q. Because q is `borrows+mutates`, H4's indirect-lender
-condition excludes plain `borrows` for p, forcing `borrows+mutates`; then q is
-a `borrows+mutates` indirect borrower of p, contradicting that p is mutably
-clear. If p itself was q, adding the borrower makes it non-leaf and discharges
-the premise.
+A read-only dereference may use a non-leaf pointer q. If a distinct
+`borrows+mutates` pointer p to u is s-clear, q can only have `borrows` or
+`borrows+mutates` support into branch s: a `borrows+shares` support would put
+u in the shared set and exclude p by the mutable/shared partition. H4
+comparability and s-mutably-clearness exclude a `borrows+mutates` borrower of
+q in branch s; adding a read borrower therefore either destroys q's
+s-mutably-clearness in a way that leaves no distinct s-clear p, or lies in a
+disjoint branch and avoids f. If q was the chosen access itself, its new
+borrower is in a different branch from s. Thus read-only dereference cannot
+create the first unavoidable support through f.
 
-If discarding a loan makes a `borrows+mutates` pointer a leaf again, every
-loan below it has been discarded or spliced away, so no loan whose support
-depended on that access remains.
-Whole-tree `take` and `give` preserve internal lending relations, and `give`
-keeps the authorising pointer outside the moved tree. If f itself is moved,
-then because f is a leaf its tree has no loan edges below it, and the fresh
-root has none either. No other mutator can reach u: H1 forbids paths into a
-mutator, and H2 and H3 make the persistent ownership chain from a mutator to
-u unique. Finally `pivot` creates only a persistent leaf root and no loan.
-Thus no step creates the first loan with no supporting path avoiding f, and
-H5 is preserved.
+If discarding a loan makes a `borrows+mutates` pointer s-clear again, every
+loan in branch s or to its whole target has been discarded or spliced away,
+so no loan whose support depended on that access remains. Plain branches are
+preserved, and splicing updates branch labels exactly as required by H3.
+Whole-tree `take` and `give` preserve internal lending relations. The
+authorising pointer is s-clear, so `take` moves the whole branch s without
+leaving a support through it, and `give` fills a vacant slot s after removing
+some other branch; the fresh root has no external support path. If f itself is
+moved, then because f is a leaf its tree has no loan edges below it, and the
+fresh root has none either. No other mutator can reach u: H1 forbids paths
+into a mutator, and H2 and H3 make the persistent ownership chain from a
+mutator to u unique. Finally `pivot` creates only a persistent leaf root and
+no loan. Thus no step creates the first loan with no supporting path avoiding
+f, and H5 is preserved.
 
 This completes the induction. Every atomic operation preserves H1–H5, so any
 finite composite operation built from them, including the library algorithms
