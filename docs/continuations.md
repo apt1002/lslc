@@ -134,9 +134,23 @@ an optional lender name, an optional branch annotation, and an optional symbol
 annotation `@ τ`. For example:
 
     Δ = *r @ %Branch,
-        &x from r @ %Branch,
-        $y @ %Leaf,
-        &z from y @ %Leaf
+        &p from r.self @ %Branch,
+        &x from p.left @ %Leaf,
+        $s @ %Leaf,
+        &z from s.self @ %Leaf
+
+In this binding-context notation, `p.left` means that the lender is `p` and
+the branch annotation is the slot `left`; `p.self` means that the loan targets
+the same node as `p`; and `p.?` denotes an unknown branch. The lender itself is
+still `p` in each case; the suffix displays the branch annotation. Persistent
+bindings carry no branch suffix. This is display shorthand for the static
+context, not additional concrete-command syntax.
+
+Assume the node targeted by `r` and `p` is a `%Branch` with a `left` slot
+leading to a `%Leaf`. Then `p` targets the same node as `r`, so it is written
+`from r.self`; `x` is reached from `p` through the `left` slot, so it is
+written `from p.left`; and `z` targets the same node as `s`, so it is written
+`from s.self`.
 
 A binding annotated `@ τ` asserts that its target node has symbol τ; without
 an annotation the symbol is unknown.
@@ -153,9 +167,9 @@ is the first persistent step from the lender's target towards the loan's
 target, as defined by H3 in [`heap.md`](heap.md). A shape declaration cannot
 name this slot in general, because it does not record the target symbol of the
 lender. Accordingly, a binding obtained directly from a shape has an **unknown**
-branch annotation; operations that create or copy loans record the branch when
-it is known. An unknown branch is never assumed to be disjoint from a chosen
-slot.
+branch annotation, written `from p.?` for a lender named `p`; operations that
+create or copy loans record the branch when it is known. An unknown branch is
+never assumed to be disjoint from a chosen slot.
 
 Only the first step is stored in a binding. Deeper disjoint paths are resolved
 by retaining the relevant intermediate loan bindings: each intermediate loan
